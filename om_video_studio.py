@@ -8584,6 +8584,88 @@ def gui():
         refresh()
         return {"set_image": set_image, "refresh": refresh, "resize": resize, "live": live, "active": active, "start_proxy": start_proxy}
 
+    # Logo remover helper: drag a box on the Before picture to set the area (written into the "Area" box as: x y width height, in percent).
+    def area_editor(hold, tkvars, dim):
+        cv = tk.Canvas(hold, highlightthickness=0, bd=0, bg="#101010", cursor="crosshair")
+        S = {"img": None, "ox": 0, "oy": 0, "drag": None, "on": False}
+
+        def area():
+            try:
+                v = [float(x) for x in str(tkvars["area"].get()).replace("%", " ").replace(",", " ").split()[:4]]
+                return v if len(v) == 4 else None
+            except ValueError:
+                return None
+
+        def draw(*_):
+            try:
+                cv.delete("all")
+                img = S["img"]
+                if img is None:
+                    cv.create_text(10, 10, anchor="nw", text="loading…", fill="#9aa7b4")
+                    return
+                cv.create_image(S["ox"], S["oy"], image=img, anchor="nw")
+                cv.create_text(S["ox"] + 6, S["oy"] + 4, anchor="nw", text="Drag a box over the logo", fill="#ffffff", font=f_small)
+                a = S["drag"] and S["drag"]["box"] or area()
+                if a:
+                    iw, ih = img.width(), img.height()
+                    x0, y0 = S["ox"] + a[0] / 100 * iw, S["oy"] + a[1] / 100 * ih
+                    cv.create_rectangle(x0, y0, x0 + a[2] / 100 * iw, y0 + a[3] / 100 * ih, outline=GOLD, width=2)
+            except tk.TclError:
+                pass
+
+        def layout(*_):
+            img = S["img"]
+            if img is not None:
+                S["ox"] = max(0, (cv.winfo_width() - img.width()) // 2)
+                S["oy"] = max(0, (cv.winfo_height() - img.height()) // 2)
+            draw()
+
+        def set_image(path):
+            try:
+                img = tk.PhotoImage(file=path) if path else None
+                if img is not None:
+                    k = max(1, -(-img.width() // (dim["w"] - 10)), -(-img.height() // (dim["h"] - 5)))
+                    img = img.subsample(k, k) if k > 1 else img
+                S["img"] = img
+            except tk.TclError:
+                S["img"] = None
+            layout()
+
+        def pc(e):
+            img = S["img"]
+            return (min(100.0, max(0.0, (e.x - S["ox"]) / max(1, img.width()) * 100)), min(100.0, max(0.0, (e.y - S["oy"]) / max(1, img.height()) * 100)))
+
+        def press(e):
+            if S["img"] is not None:
+                S["drag"] = {"p": pc(e), "box": None}
+
+        def drag(e):
+            d = S["drag"]
+            if d:
+                x, y = pc(e)
+                d["box"] = [min(x, d["p"][0]), min(y, d["p"][1]), abs(x - d["p"][0]), abs(y - d["p"][1])]
+                draw()
+
+        def release(_e):
+            d, S["drag"] = S["drag"], None
+            if d and d["box"] and d["box"][2] >= 1 and d["box"][3] >= 1:
+                tkvars["area"].set(" ".join(("%.1f" % v).rstrip("0").rstrip(".") for v in d["box"]))
+            draw()
+
+        def show(on):
+            S["on"] = on
+            if on:
+                cv.place(x=0, y=0, relwidth=1, relheight=1)
+                layout()
+            else:
+                cv.place_forget()
+        cv.bind("<ButtonPress-1>", press)
+        cv.bind("<B1-Motion>", drag)
+        cv.bind("<ButtonRelease-1>", release)
+        cv.bind("<Configure>", layout)
+        tkvars["area"].trace_add("write", draw)
+        return {"set_image": set_image, "show": show}
+
     def attach_preview(top_, frm, spec, getters, tkvars, nrows):
         def cur_src(raw=None):
             src_ = preview_source()
@@ -8662,6 +8744,7 @@ def gui():
         # Crop: a draggable box over the full picture (drag to move, squares to resize, wheel to grow/shrink).
         crop_ed = None
         zp_ed = None
+        area_ed = None
         if spec["id"] == "crop" and all(k in tkvars for k in ("w", "h", "x", "y")):
             crop_ed = crop_editor(holds[0], tkvars)
             view = tk.StringVar(value="move")
@@ -8963,6 +9046,8 @@ def gui():
                 crop_ed["set_image"](paths[1] if len(paths) > 1 else None, st.get("srcwh"))
             if zp_ed is not None:
                 zp_ed["set_image"](paths[0] if paths else None)
+            if area_ed is not None:
+                area_ed["set_image"](paths[0] if paths else None)
 
         def kick():
             st["after"] = None
@@ -8998,6 +9083,13 @@ def gui():
                     if "amt2" in tkvars:
                         tkvars["amt2"].set(str(ent_[2]))
             tkvars["effect"].trace_add("write", fx_defaults)
+            if spec["id"] == "fixups" and "area" in tkvars:
+                area_ed = area_editor(holds[0], tkvars, dim)
+
+                def fx_area_mode(*_):
+                    area_ed["show"](tkvars["effect"].get().startswith("Remove a logo"))
+                tkvars["effect"].trace_add("write", fx_area_mode)
+                fx_area_mode()
         if spec["id"] == "blur" and pos_var is not None and "shapes" in tkvars and sbox is not None:
             try:
                 zp_ed = blur_editor(top_, box, sbox, holds[0], tkvars, pos_var, st, dim, later, before=note, result_lab=labels[1], note=note, src_fn=cur_src)
