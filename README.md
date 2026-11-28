@@ -11,6 +11,8 @@ Trim, join, split, convert, compress, extract audio, subtitles, effects, GIFs, t
 |---|---|---|
 | [![Main window](docs/images/main-window.png)](docs/images/main-window.png) | [![Social export](docs/images/social-export.png)](docs/images/social-export.png) | [![Finished run](docs/images/finished-run.png)](docs/images/finished-run.png) |
 
+**New in 1.23.0:** **Blur is now a full tool.** Seven kinds of blur (Box, Smooth, Pixelate, Frosted glass, Motion left-right, Motion up-down, Black out), with soft edges. Blur the whole picture as before, or draw rectangles, circles or freehand shapes on the video and blur just those, or everything outside them. A film strip along the bottom sets where each shape starts and ends, and Play preview shows the result in a pop-out window. The old Blur settings give the same result as before. 73 tools.
+
 **New in 1.22.0:** **New tool: Zoom & Pan.** Zoom in and out and move across a video at different speeds. Scrub a timeline, use the mouse wheel to zoom and drag to pan, and set each move to Smooth, Steady, Slow start, Slow end or Jump. Press Play preview to watch the move in a pop-out window. Reframe the output (for example vertical) if you like. 73 tools.
 
 **New in 1.21.0:** **Trim keeps several sections.** Mark more than one part of a video on the film strip and they are cut out and joined in order.

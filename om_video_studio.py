@@ -65,7 +65,7 @@ from pathlib import Path
 #  *_EXT sets: decide which files the "kind" checker accepts for each operation
 #  and which extensions the file pickers show.
 APP = "O.M. Video Studio"
-VERSION = "1.22.0"
+VERSION = "1.23.0"
 GITHUB_REPO = "BigsmokeLondon/OM-Video-Studio"  # releases are checked here for updates
 # Contact form in the About window: messages are delivered by Formspree (its own form, separate from the Punjab & Kashmir Explorer).
 # Put the form's address here, e.g. "https://formspree.io/f/xxxxxxxx". While it is empty, Send explains that and Copy message still works.
@@ -3322,6 +3322,8 @@ def preview_frame(spec, opts, src, t, out_png):
         return faceblur_preview(opts, src, t, out_png)
     if spec["id"] == "zoompan":
         return zoompan_preview(opts, src, t, out_png)
+    if spec["id"] == "blur" and (str(opts.get("shapes") or "").strip() or not str(opts.get("kind") or BLUR_KINDS[0]).startswith("Box")):
+        return blur_preview(opts, src, t, out_png)
     tmp = tempfile.mkdtemp(prefix="ffprev_")
     try:
         c = Ctx(src, tmp, tmp)
@@ -3355,7 +3357,7 @@ def preview_frame(spec, opts, src, t, out_png):
 #  SAMPLE_OPS: effects, geometry, text and audio operations that work on one input. Operations that
 #  look at the time of the picture (title, timer, speed ramp) keep their real timeline by seeking on
 #  the OUTPUT side; everything else seeks on the input side (fast).
-SAMPLE_OPS = {"colour", "blur", "sharpen", "vdenoise", "vignette", "chroma", "vfade", "bw", "ramp", "deinterlace",
+SAMPLE_OPS = {"colour", "sharpen", "vdenoise", "vignette", "chroma", "vfade", "bw", "ramp", "deinterlace",
               "resize", "crop", "rotate", "flip", "aspect", "speed", "reverse", "drawtext", "timer", "watermark",
               "loudnorm", "volume", "tempo", "pitch", "denoise", "eq", "fade", "mix", "narration"}
 _OUT_SEEK_OPS = {"drawtext", "timer", "ramp"}
@@ -7698,6 +7700,701 @@ def gui():
         refresh()
         return {"set_image": set_image, "refresh": refresh, "resize": resize, "live": live, "active": active, "start_proxy": start_proxy}
 
+    # A small pop-out player used by Blur: plays the in-memory copy through render(t) (no sound). The main timeline follows it.
+    def open_play_window(top_, P, render, dur_fn, t0, set_t, watch_vars, title, hint):
+        if P.get("win") is not None:
+            try:
+                P["win"].deiconify()
+                P["win"].lift()
+                return
+            except tk.TclError:
+                P["win"] = None
+        PL = {"playing": False, "t": t0, "last": time.monotonic(), "after": None, "busy": False}
+        w = tk.Toplevel(top_)
+        P["win"] = w
+        w.title(title)
+        w.transient(top_)
+        body = ttk.Frame(w, padding=10)
+        body.pack(fill="both", expand=True)
+        MW, MH = 720, 420
+        stage = tk.Frame(body, width=MW, height=MH, bg="#101010")
+        stage.pack()
+        stage.pack_propagate(False)
+        pic = tk.Label(stage, bg="#101010", bd=0)
+        pic.pack(expand=True)
+        ctr = ttk.Frame(body)
+        ctr.pack(fill="x", pady=(8, 0))
+        tvar = tk.DoubleVar(value=t0)
+        btn = ttk.Button(ctr, text="▶  Play", width=10)
+        btn.pack(side="left")
+        ttk.Button(ctr, text="⏮", width=3, command=lambda: seek(0.0)).pack(side="left", padx=(4, 8))
+        tlab = ttk.Label(ctr, text="", style="Muted.TLabel", width=16)
+        sc = ttk.Scale(ctr, from_=0.0, to=max(0.1, dur_fn()), variable=tvar, orient="horizontal", command=lambda v: seek(float(v), from_scale=True))
+        loop_v, spd_v = tk.BooleanVar(value=False), tk.StringVar(value="1x")
+        ttk.Checkbutton(ctr, text="Loop", variable=loop_v).pack(side="right")
+        ttk.Combobox(ctr, textvariable=spd_v, values=["0.25x", "0.5x", "1x", "2x", "4x"], state="readonly", width=5).pack(side="right", padx=(0, 8))
+        tlab.pack(side="left", padx=(0, 8))
+        sc.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        ttk.Label(body, text=hint, style="Muted.TLabel", wraplength=MW, justify="left").pack(anchor="w", pady=(6, 0))
+
+        def fmt(t):
+            return f"{int(t // 60)}:{t % 60:04.1f}"
+
+        def draw(t):
+            try:
+                ppm = render(t, MW - 4, MH - 4)
+                if ppm is not None:
+                    PL["img"] = tk.PhotoImage(data=ppm)
+                    pic.configure(image=PL["img"])
+                tlab.configure(text=f"{fmt(t)} / {fmt(dur_fn())}")
+                PL["busy"] = True
+                tvar.set(t)
+                PL["busy"] = False
+                set_t(t, fire=False)
+            except tk.TclError:
+                pass
+
+        def tick():
+            PL["after"] = None
+            if not w.winfo_exists():
+                return
+            now = time.monotonic()
+            if PL["playing"]:
+                try:
+                    sp = float(spd_v.get().rstrip("x"))
+                except ValueError:
+                    sp = 1.0
+                t = PL["t"] + (now - PL["last"]) * sp
+                if t >= dur_fn():
+                    if loop_v.get():
+                        t = 0.0
+                    else:
+                        t = dur_fn()
+                        set_play(False)
+                PL["t"] = t
+            PL["last"] = now
+            draw(PL["t"])
+            if PL["playing"]:
+                PL["after"] = w.after(40, tick)
+
+        def set_play(on):
+            PL["playing"] = on
+            PL["last"] = time.monotonic()
+            btn.configure(text="⏸  Pause" if on else "▶  Play")
+            if on:
+                if dur_fn() > 0 and PL["t"] >= dur_fn() - 0.05:
+                    PL["t"] = 0.0
+                if PL["after"] is None:
+                    PL["after"] = w.after(1, tick)
+
+        def seek(t, from_scale=False):
+            if from_scale and PL["busy"]:
+                return
+            PL["t"] = min(max(0.0, t), dur_fn())
+            PL["last"] = time.monotonic()
+            if not PL["playing"]:
+                draw(PL["t"])
+
+        def redraw(*_):
+            if P.get("win") is not None and w.winfo_exists() and not PL["playing"]:
+                draw(PL["t"])
+
+        def close():
+            PL["playing"] = False
+            if PL["after"]:
+                try:
+                    w.after_cancel(PL["after"])
+                except tk.TclError:
+                    pass
+            P["win"] = None
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+        btn.configure(command=lambda: set_play(not PL["playing"]))
+        w.protocol("WM_DELETE_WINDOW", close)
+        w.bind("<space>", lambda e: set_play(not PL["playing"]))
+        for v_ in watch_vars:
+            v_.trace_add("write", redraw)
+        try:
+            w.update_idletasks()
+            x = top_.winfo_rootx() + top_.winfo_width() + 8
+            if x + w.winfo_reqwidth() > w.winfo_screenwidth():
+                x = max(0, w.winfo_screenwidth() - w.winfo_reqwidth() - 8)
+            w.geometry(f"+{x}+{max(0, top_.winfo_rooty())}")
+        except tk.TclError:
+            pass
+        draw(PL["t"])
+        set_play(True)
+
+    # Blur editor: draw shapes on the picture (rectangle, circle/oval, freehand), see the real result at once from the in-memory copy,
+    #  and set where each shape starts and ends on a film strip along the bottom. Shapes live in the "shapes" text box (see parse_blurshapes).
+    def blur_editor(top_, box, sbox, hold, tkvars, pos_var, st, dim, later, before=None, result_lab=None, note=None, src_fn=None):
+        cv = tk.Canvas(hold, highlightthickness=0, bd=0, bg="#101010", cursor="crosshair")
+        cv.place(x=0, y=0, relwidth=1, relheight=1)
+        S = {"img": None, "ox": 0, "oy": 0, "sel": None, "drag": None, "busy": False, "thumbs": [], "tkey": None, "sdrag": None}
+        PADL, PADR, RULER_Y, LANE0, LANE_H, TH = 10, 10, 50, 66, 18, 44
+        CYAN = "#4fc3f7"
+        tool = tk.StringVar(value="R")
+        ef = ttk.Frame(sbox)
+        ef.pack(fill="x")
+        tl = tk.Canvas(sbox, width=560, height=100, highlightthickness=0, bd=0, bg="#151515")
+        tl.pack(fill="x", pady=(6, 0))
+
+        def shapes():
+            try:
+                return parse_blurshapes(tkvars["shapes"].get())
+            except ValueError:
+                return None
+
+        def put(sh):
+            tkvars["shapes"].set(format_blurshapes(sh))
+
+        def dur():
+            try:
+                return float(st.get("dur_") or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        def cur_t():
+            try:
+                f = min(max(0.0, float(pos_var.get())), 1.0)
+            except (tk.TclError, ValueError):
+                f = 0.0
+            return f * dur()
+
+        def set_t(t, fire=True):
+            d = dur()
+            if d > 0:
+                pos_var.set(min(max(0.0, t / d), 1.0))
+                if fire:
+                    later()
+
+        def fmt_t(t):
+            return f"{int(t // 60)}:{t % 60:04.1f}"
+
+        def end_of(s_):
+            return dur() if s_["t1"] is None else s_["t1"]
+
+        def active_at(s_, t):
+            return s_["t0"] - 1e-6 <= t and (s_["t1"] is None or t < s_["t1"])
+
+        # ---- geometry on the picture (percent <-> canvas pixels)
+        def to_px(x, y):
+            img = S["img"]
+            return S["ox"] + x / 100.0 * img.width(), S["oy"] + y / 100.0 * img.height()
+
+        def to_pc(px_, py_):
+            img = S["img"]
+            return (min(100.0, max(0.0, (px_ - S["ox"]) / max(1, img.width()) * 100.0)),
+                    min(100.0, max(0.0, (py_ - S["oy"]) / max(1, img.height()) * 100.0)))
+
+        def inside(s_, x, y):
+            if s_["k"] == "R":
+                (a, b), (c_, d_) = s_["pts"]
+                return a <= x <= c_ and b <= y <= d_
+            if s_["k"] == "E":
+                (a, b), (c_, d_) = s_["pts"]
+                rx, ry = max(0.01, (c_ - a) / 2), max(0.01, (d_ - b) / 2)
+                return ((x - (a + c_) / 2) / rx) ** 2 + ((y - (b + d_) / 2) / ry) ** 2 <= 1
+            pts, n, hit, j = s_["pts"], len(s_["pts"]), False, len(s_["pts"]) - 1
+            for i in range(n):
+                if (pts[i][1] > y) != (pts[j][1] > y) and x < (pts[j][0] - pts[i][0]) * (y - pts[i][1]) / ((pts[j][1] - pts[i][1]) or 1e-9) + pts[i][0]:
+                    hit = not hit
+                j = i
+            return hit
+
+        def draw_frame():
+            try:
+                cv.delete("all")
+                img = S["img"]
+                if img is None:
+                    cv.create_text(10, 10, anchor="nw", text="loading…", fill="#9aa7b4")
+                    return
+                cv.create_image(S["ox"], S["oy"], image=img, anchor="nw")
+                sh = shapes()
+                if sh is None:
+                    cv.create_text(S["ox"] + 8, S["oy"] + 6, anchor="nw", text="The shapes box has something that cannot be read", fill="#ff8a80", font=f_small)
+                    return
+                if not sh:
+                    cv.create_text(S["ox"] + 8, S["oy"] + 6, anchor="nw", text="No shapes: the whole picture is blurred. Draw a shape to blur just that.", fill="#ffffff", font=f_small)
+                t = cur_t()
+                for i, s_ in enumerate(sh):
+                    on, sel = active_at(s_, t), S["sel"] == i
+                    kw = {"outline": GOLD if sel else (CYAN if on else "#8a8a8a"), "width": 3 if sel else 2}
+                    if not on and not sel:
+                        kw["dash"] = (4, 3)
+                    if s_["k"] in ("R", "E"):
+                        (a, b), (c_, d_) = s_["pts"]
+                        (x0, y0), (x1, y1) = to_px(a, b), to_px(c_, d_)
+                        (cv.create_rectangle if s_["k"] == "R" else cv.create_oval)(x0, y0, x1, y1, **kw)
+                        lx, ly = x0 + 4, y0 + 2
+                    else:
+                        flat = [v for p_ in s_["pts"] for v in to_px(*p_)]
+                        cv.create_polygon(*flat, fill="", **kw)
+                        lx, ly = flat[0] + 4, flat[1] + 2
+                    cv.create_text(lx, ly, anchor="nw", text=str(i + 1), fill=kw["outline"], font=f_small)
+                d = S["drag"]
+                if d and d.get("draw"):
+                    kw = {"outline": "#ffffff", "width": 2, "dash": (3, 2)}
+                    if d["k"] == "P" and len(d["pts"]) > 1:
+                        cv.create_line(*[v for p_ in d["pts"] for v in p_], fill="#ffffff", width=2)
+                    elif d["k"] in ("R", "E"):
+                        (cv.create_rectangle if d["k"] == "R" else cv.create_oval)(d["x0"], d["y0"], d["x1"], d["y1"], **kw)
+            except tk.TclError:
+                pass
+
+        def layout_frame(*_):
+            img = S["img"]
+            if img is not None:
+                S["ox"] = max(0, (cv.winfo_width() - img.width()) // 2)
+                S["oy"] = max(0, (cv.winfo_height() - img.height()) // 2)
+            draw_frame()
+
+        def set_image(path):
+            try:
+                S["img"] = tk.PhotoImage(file=path) if path else None
+            except tk.TclError:
+                S["img"] = None
+            layout_frame()
+            draw_timeline()
+
+        def new_shape(k, pts):
+            sh = shapes()
+            if sh is None:
+                return
+            sh.append({"k": k, "pts": pts, "t0": 0.0, "t1": None})
+            S["sel"] = len(sh) - 1
+            put(sh)
+
+        # ---- mouse on the picture
+        def f_press(e):
+            if S["img"] is None:
+                return
+            cv.focus_set()
+            if tool.get() == "S":
+                x, y = to_pc(e.x, e.y)
+                sh = shapes() or []
+                hit = next((i for i in range(len(sh) - 1, -1, -1) if inside(sh[i], x, y)), None)
+                S["sel"] = hit
+                S["drag"] = {"draw": False, "x": x, "y": y, "orig": [list(p_) for p_ in sh[hit]["pts"]]} if hit is not None else None
+                refresh()
+                return
+            if tool.get() == "P":
+                S["drag"] = {"draw": True, "k": "P", "pts": [(e.x, e.y)]}
+            else:
+                S["drag"] = {"draw": True, "k": tool.get(), "x0": e.x, "y0": e.y, "x1": e.x, "y1": e.y}
+
+        def f_drag(e):
+            d = S["drag"]
+            if not d:
+                return
+            if d.get("draw"):
+                if d["k"] == "P":
+                    if abs(e.x - d["pts"][-1][0]) + abs(e.y - d["pts"][-1][1]) >= 3:
+                        d["pts"].append((e.x, e.y))
+                else:
+                    d["x1"], d["y1"] = e.x, e.y
+                draw_frame()
+                return
+            sh = shapes()
+            if sh is None or S["sel"] is None or S["sel"] >= len(sh):
+                return
+            x, y = to_pc(e.x, e.y)
+            dx, dy = x - d["x"], y - d["y"]
+            xs, ys = [p_[0] for p_ in d["orig"]], [p_[1] for p_ in d["orig"]]
+            dx = min(max(dx, -min(xs)), 100 - max(xs))  # keep the whole shape on the picture
+            dy = min(max(dy, -min(ys)), 100 - max(ys))
+            sh[S["sel"]]["pts"] = [(p_[0] + dx, p_[1] + dy) for p_ in d["orig"]]
+            put(sh)
+
+        def f_release(e):
+            d, S["drag"] = S["drag"], None
+            if not d or not d.get("draw"):
+                return
+            if d["k"] == "P":
+                pts = d["pts"]
+                if len(pts) >= 3:
+                    import numpy as np
+                    import cv2
+                    arr = np.array(pts, np.float32).reshape(-1, 1, 2)
+                    app = cv2.approxPolyDP(arr, max(1.5, 0.006 * (S["img"].width() + S["img"].height())), True).reshape(-1, 2)
+                    if len(app) >= 3:
+                        new_shape("P", [to_pc(float(a), float(b)) for a, b in app])
+                        return
+            else:
+                (x0, y0), (x1, y1) = to_pc(d["x0"], d["y0"]), to_pc(min(max(e.x, 0), 10 ** 6), min(max(e.y, 0), 10 ** 6))
+                if abs(x1 - x0) >= 1.5 and abs(y1 - y0) >= 1.5:
+                    new_shape(d["k"], [(min(x0, x1), min(y0, y1)), (max(x0, x1), max(y0, y1))])
+                    return
+            draw_frame()
+
+        def f_wheel(e):
+            sh = shapes()
+            if sh is None or S["sel"] is None or S["sel"] >= len(sh):
+                return
+            f = 1.08 if (getattr(e, "delta", 0) > 0 or getattr(e, "num", 0) == 4) else 1 / 1.08
+            s_ = sh[S["sel"]]
+            cx = sum(p_[0] for p_ in s_["pts"]) / len(s_["pts"]) if s_["k"] == "P" else (s_["pts"][0][0] + s_["pts"][1][0]) / 2
+            cy = sum(p_[1] for p_ in s_["pts"]) / len(s_["pts"]) if s_["k"] == "P" else (s_["pts"][0][1] + s_["pts"][1][1]) / 2
+            s_["pts"] = [(min(100.0, max(0.0, cx + (a - cx) * f)), min(100.0, max(0.0, cy + (b - cy) * f))) for a, b in s_["pts"]]
+            put(sh)
+        cv.bind("<ButtonPress-1>", f_press)
+        cv.bind("<B1-Motion>", f_drag)
+        cv.bind("<ButtonRelease-1>", f_release)
+        cv.bind("<MouseWheel>", f_wheel)
+        cv.bind("<Button-4>", f_wheel)
+        cv.bind("<Button-5>", f_wheel)
+        cv.bind("<Configure>", layout_frame)
+
+        # ---- the controls (tools, times of the picked shape)
+        r1 = ttk.Frame(ef)
+        r1.pack(fill="x")
+        ttk.Label(r1, text="Draw:", style="Muted.TLabel").pack(side="left", padx=(0, 6))
+        for txt, val in (("Rectangle", "R"), ("Circle / oval", "E"), ("Freehand", "P"), ("Pick / move", "S")):
+            ttk.Radiobutton(r1, text=txt, variable=tool, value=val).pack(side="left", padx=(0, 8))
+
+        def remove_sel(*_):
+            sh = shapes()
+            if sh is not None and S["sel"] is not None and S["sel"] < len(sh):
+                del sh[S["sel"]]
+                S["sel"] = None
+                put(sh)
+
+        def clear_all():
+            S["sel"] = None
+            tkvars["shapes"].set("")
+        ttk.Button(r1, text="Clear all", command=clear_all).pack(side="right")
+        ttk.Button(r1, text="Delete shape", command=remove_sel).pack(side="right", padx=(0, 6))
+        r2 = ttk.Frame(ef)
+        r2.pack(fill="x", pady=(4, 0))
+        play_btn = ttk.Button(r2, text="▶  Play preview", command=lambda: open_player())
+        play_btn.pack(side="right")
+        sel_lbl = ttk.Label(r2, text="Draw a shape on the picture. Pick it to change when it starts and ends.", style="Muted.TLabel")
+        sel_lbl.pack(side="left", padx=(0, 8))
+        a_var, b_var = tk.StringVar(), tk.StringVar()
+        r3 = ttk.Frame(ef)
+        r3.pack(fill="x", pady=(4, 0))
+        ttk.Label(r3, text="Starts at", style="Muted.TLabel").pack(side="left", padx=(0, 4))
+        a_ent = ttk.Entry(r3, textvariable=a_var, width=9)
+        a_ent.pack(side="left", padx=(0, 4))
+        a_btn = ttk.Button(r3, text="Here", width=6)
+        a_btn.pack(side="left", padx=(0, 12))
+        ttk.Label(r3, text="Ends at", style="Muted.TLabel").pack(side="left", padx=(0, 4))
+        b_ent = ttk.Entry(r3, textvariable=b_var, width=9)
+        b_ent.pack(side="left", padx=(0, 4))
+        b_btn = ttk.Button(r3, text="Here", width=6)
+        b_btn.pack(side="left", padx=(0, 12))
+        w_btn = ttk.Button(r3, text="Whole video")
+        w_btn.pack(side="left")
+        ttk.Label(ef, text="Draw on the picture (drag). Pick / move: click a shape, drag to move it, mouse wheel to resize. "
+                  "Blank end = until the end of the video.", style="Muted.TLabel", wraplength=900, justify="left").pack(anchor="w", pady=(3, 0))
+        sel_widgets = (a_ent, b_ent, a_btn, b_btn, w_btn)
+
+        def sel_shape(sh=None):
+            sh = sh if sh is not None else shapes()
+            if sh is None or S["sel"] is None or S["sel"] >= len(sh):
+                return None, None
+            return sh, sh[S["sel"]]
+
+        def edit_times(*_):
+            if S["busy"]:
+                return
+            sh, s_ = sel_shape()
+            if s_ is None:
+                return
+            try:
+                t0 = tsec(a_var.get().strip()) if a_var.get().strip() else 0.0
+                t1 = tsec(b_var.get().strip()) if b_var.get().strip() else None
+            except (ValueError, TypeError):
+                return
+            if t1 is not None and t1 <= t0:
+                return
+            s_["t0"], s_["t1"] = max(0.0, t0), t1
+            put(sh)
+        for ent in (a_ent, b_ent):
+            ent.bind("<Return>", lambda e: (edit_times(), "break")[1])
+            ent.bind("<FocusOut>", edit_times)
+
+        def start_here():
+            sh, s_ = sel_shape()
+            if s_ is not None and (s_["t1"] is None or cur_t() < s_["t1"] - 0.05):
+                s_["t0"] = round(cur_t(), 2)
+                put(sh)
+
+        def end_here():
+            sh, s_ = sel_shape()
+            if s_ is not None and cur_t() > s_["t0"] + 0.05:
+                s_["t1"] = None if cur_t() >= dur() - 0.05 else round(cur_t(), 2)
+                put(sh)
+
+        def whole():
+            sh, s_ = sel_shape()
+            if s_ is not None:
+                s_["t0"], s_["t1"] = 0.0, None
+                put(sh)
+        a_btn.configure(command=start_here)
+        b_btn.configure(command=end_here)
+        w_btn.configure(command=whole)
+
+        def refresh_controls():
+            S["busy"] = True
+            try:
+                sh, s_ = sel_shape()
+                if s_ is None:
+                    sel_lbl.configure(text="Draw a shape on the picture. Pick it to change when it starts and ends.")
+                    a_var.set("")
+                    b_var.set("")
+                    for w_ in sel_widgets:
+                        w_.state(["disabled"])
+                    return
+                for w_ in sel_widgets:
+                    w_.state(["!disabled"])
+                nm = {"R": "Rectangle", "E": "Circle / oval", "P": "Freehand shape"}[s_["k"]]
+                sel_lbl.configure(text=f"Shape {S['sel'] + 1} ({nm})")
+                a_var.set(fmt_ms(s_["t0"]))
+                b_var.set("" if s_["t1"] is None else fmt_ms(s_["t1"]))
+            finally:
+                S["busy"] = False
+
+        # ---- the film strip with one bar per shape
+        def tl_w():
+            return max(300, tl.winfo_width() or int(tl.cget("width")))
+
+        def x_of(t):
+            d = dur() or 1.0
+            return PADL + (tl_w() - PADL - PADR) * min(max(0.0, t / d), 1.0)
+
+        def t_of(x):
+            d = dur()
+            return min(max(0.0, (x - PADL) / max(1, tl_w() - PADL - PADR)), 1.0) * d
+
+        def build_thumbs():
+            px = P["px"]
+            if px is None or px.failed or not px.frames or dur() <= 0:
+                return
+            w_ = tl_w() - PADL - PADR
+            n = max(2, w_ // 64)
+            built = int(len(px.frames) / px.fps)
+            key = (n, w_, px.done, built // max(1, int(dur() / 8)))
+            if key == S["tkey"]:
+                return
+            S["tkey"] = key
+            import cv2
+            tw = w_ // n
+            th = TH
+            out = []
+            for i in range(n):
+                t = (i + 0.5) * dur() / n
+                if t > len(px.frames) / px.fps + 0.2 and not px.done:
+                    out.append(None)
+                    continue
+                fr = px.frame(t)
+                out.append(tk.PhotoImage(data=zp_ppm(cv2, fr, tw, th)) if fr is not None else None)
+            S["thumbs"] = out
+
+        def draw_timeline(*_):
+            try:
+                tl.delete("all")
+                w = tl_w()
+                d = dur()
+                sh = shapes() or []
+                tl.configure(height=LANE0 + LANE_H * max(1, len(sh)) + 8)
+                if d <= 0:
+                    tl.create_text(10, 10, anchor="nw", text="Choose a video to see the film strip.", fill="#9aa7b4")
+                    return
+                build_thumbs()
+                n = len(S["thumbs"]) or 1
+                tw = (w - PADL - PADR) / n
+                tl.create_rectangle(PADL, 2, w - PADR, 2 + TH, fill="#222", outline="")
+                for i, im in enumerate(S["thumbs"]):
+                    if im is not None:
+                        tl.create_image(PADL + i * tw + tw / 2, 2 + TH / 2, image=im)
+                step = next((s for s in (1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if d / s <= max(3, (w - 40) // 60)), 600)
+                for k in range(int(d // step) + 1):
+                    x = x_of(k * step)
+                    tl.create_line(x, RULER_Y - 2, x, RULER_Y + 4, fill="#888")
+                    tl.create_text(x + 3, RULER_Y + 5, anchor="nw", text=f"{int(k * step // 60)}:{int(k * step % 60):02d}", fill="#9aa7b4", font=f_small)
+                for i, s_ in enumerate(sh):
+                    y = LANE0 + i * LANE_H
+                    on_ = S["sel"] == i
+                    tl.create_rectangle(PADL, y, w - PADR, y + LANE_H - 3, fill="#1d1d1d", outline="")
+                    x0, x1 = x_of(s_["t0"]), x_of(end_of(s_))
+                    tl.create_rectangle(x0, y, max(x1, x0 + 4), y + LANE_H - 3, fill=GOLD if on_ else CYAN, outline="#ffffff" if on_ else "")
+                    tl.create_text(x0 + 4, y + 1, anchor="nw", text=str(i + 1), fill="#000000", font=f_small)
+                    for hx in (x0, x1):
+                        tl.create_rectangle(hx - 2, y - 1, hx + 2, y + LANE_H - 2, fill="#ffffff", outline="")
+                xp = x_of(cur_t())
+                tl.create_line(xp, 0, xp, LANE0 + LANE_H * max(1, len(sh)), fill="#ff5252", width=2)
+            except tk.TclError:
+                pass
+
+        def lane_at(y):
+            i = int((y - LANE0) // LANE_H)
+            sh = shapes() or []
+            return i if 0 <= i < len(sh) and y >= LANE0 else None
+
+        def t_press(e):
+            sh = shapes()
+            i = lane_at(e.y) if sh else None
+            if i is None:
+                S["sdrag"] = {"mode": "scrub"}
+                set_t(t_of(e.x))
+                return
+            S["sel"] = i
+            s_ = sh[i]
+            x0, x1 = x_of(s_["t0"]), x_of(end_of(s_))
+            mode = "l" if abs(e.x - x0) <= 6 else ("r" if abs(e.x - x1) <= 6 else "m")
+            S["sdrag"] = {"mode": mode, "i": i, "t": t_of(e.x), "t0": s_["t0"], "t1": end_of(s_)}
+            refresh()
+
+        def t_drag(e):
+            d_ = S["sdrag"]
+            if not d_:
+                return
+            if d_["mode"] == "scrub":
+                set_t(t_of(e.x))
+                return
+            sh = shapes()
+            if sh is None or d_["i"] >= len(sh):
+                return
+            s_, D, t = sh[d_["i"]], dur(), t_of(e.x)
+            if d_["mode"] == "l":
+                s_["t0"] = round(min(max(0.0, t), d_["t1"] - 0.1), 2)
+            elif d_["mode"] == "r":
+                nt = max(t, d_["t0"] + 0.1)
+                s_["t1"] = None if nt >= D - 0.05 else round(nt, 2)
+            else:
+                span = d_["t1"] - d_["t0"]
+                n0 = min(max(0.0, d_["t0"] + t - d_["t"]), max(0.0, D - span))
+                s_["t0"], s_["t1"] = round(n0, 2), (None if n0 + span >= D - 0.05 else round(n0 + span, 2))
+            put(sh)
+
+        def t_release(_e):
+            S["sdrag"] = None
+
+        def t_cursor(e):
+            sh = shapes() or []
+            i = lane_at(e.y) if sh else None
+            c = ""
+            if i is not None:
+                x0, x1 = x_of(sh[i]["t0"]), x_of(end_of(sh[i]))
+                c = "sb_h_double_arrow" if (abs(e.x - x0) <= 6 or abs(e.x - x1) <= 6) else "fleur"
+            try:
+                tl.configure(cursor=c)
+            except tk.TclError:
+                pass
+        tl.bind("<ButtonPress-1>", t_press)
+        tl.bind("<B1-Motion>", t_drag)
+        tl.bind("<ButtonRelease-1>", t_release)
+        tl.bind("<Motion>", t_cursor)
+        tl.bind("<Configure>", lambda e: draw_timeline())
+
+        def refresh(*_):
+            draw_frame()
+            draw_timeline()
+            refresh_controls()
+
+        def resize(nw):
+            try:
+                tl.configure(width=max(300, nw))
+            except tk.TclError:
+                return
+            draw_timeline()
+        watch = [tkvars[k] for k in ("shapes", "kind", "amt", "where", "soft") if k in tkvars]
+        tkvars["shapes"].trace_add("write", refresh)
+
+        # ---- live preview from a small in-memory copy of the video (no ffmpeg call per move)
+        P = {"px": None, "key": None, "img_r": None, "poll": None, "win": None}
+
+        def active():
+            px = P["px"]
+            return px is not None and not px.failed and len(px.frames) > 0
+
+        def spec_now():
+            try:
+                o = {k: tkvars[k].get() for k in ("kind", "amt", "where", "soft", "shapes") if k in tkvars}
+                return blur_spec(o)
+            except (ValueError, tk.TclError):
+                return None
+
+        def render_ppm(t, maxw, maxh):
+            px, sp = P["px"], spec_now()
+            if px is None or sp is None:
+                return None, None
+            import numpy as np
+            import cv2
+            fr = px.frame(t)
+            if fr is None:
+                return None, None
+            res = blur_apply(np, cv2, fr, sp, t, px.pw / float(max(1, px.W)))
+            return zp_ppm(cv2, res, maxw, maxh), fr
+
+        def live(*_):
+            if not active():
+                return False
+            px, t = P["px"], cur_t()
+            try:
+                if shapes() is None:
+                    return False
+                import cv2
+                cw_, ch_ = max(80, cv.winfo_width()), max(50, cv.winfo_height())
+                key = (min(max(0, int(t * px.fps + 0.5)), len(px.frames) - 1), round(t, 3), tuple(v.get() for v in watch), cw_, ch_, px.done)
+                if key == P["key"]:
+                    return True
+                ppm, fr = render_ppm(t, dim["w"] - 10, dim["h"] - 5)
+                if ppm is None:
+                    return False
+                S["img"] = tk.PhotoImage(data=zp_ppm(cv2, fr, cw_ - 4, ch_ - 4))
+                P["img_r"] = tk.PhotoImage(data=ppm)
+                if result_lab is not None:
+                    result_lab.configure(image=P["img_r"], text="")
+                if note is not None:
+                    note.configure(text=f"Result at {fmt_t(t)}" + ("" if px.done else f"    (getting the preview ready: {int(px.progress() * 100)}%)"))
+                P["key"] = key
+                layout_frame()
+                return True
+            except (tk.TclError, ValueError, ImportError) as e:
+                write_log(f"blur live preview: {e!r}")
+                return False
+
+        def poll():
+            P["poll"] = None
+            px = P["px"]
+            if px is None or not top_.winfo_exists():
+                return
+            P["key"] = None
+            live()
+            draw_timeline()
+            if not px.done and not px.failed:
+                P["poll"] = top_.after(700, poll)
+
+        def start_proxy(src):
+            if not src or (P["px"] is not None and P["px"].src == src):
+                return
+            if P["px"] is not None:
+                P["px"].stop()
+            P["px"] = ZPProxy(src)
+            P["px"].start()
+            P["poll"] = top_.after(500, poll)
+
+        def open_player():
+            if not active():
+                if note is not None:
+                    note.configure(text="The preview is still being prepared - try Play again in a moment.")
+                return
+            open_play_window(top_, P, lambda t, w_, h_: render_ppm(t, w_, h_)[0], dur, cur_t(), set_t, watch,
+                             "Blur - preview", "A rough, small copy so it plays smoothly. The saved video is full quality (and keeps its sound). "
+                                               "You can keep drawing and changing shapes while this is open.")
+
+        def on_destroy(e):
+            if e.widget is top_ and P["px"] is not None:
+                P["px"].stop()
+        top_.bind("<Destroy>", on_destroy, add="+")
+        pos_var.trace_add("write", lambda *a: (live() or draw_frame(), draw_timeline()))
+        refresh()
+        return {"set_image": set_image, "refresh": refresh, "resize": resize, "live": live, "active": active, "start_proxy": start_proxy}
+
     def attach_preview(top_, frm, spec, getters, tkvars, nrows):
         def cur_src(raw=None):
             src_ = preview_source()
@@ -7712,8 +8409,8 @@ def gui():
         box = ttk.LabelFrame(frm, text="Live preview", padding=8)
         box.grid(row=0, column=3, rowspan=max(nrows, 4), sticky="n", padx=(18, 0))
         sbox = None
-        if spec["id"] == "trim":  # Trim: the film strip goes along the bottom of the dialog, full width
-            sbox = ttk.LabelFrame(frm, text="Film strip: keep / cut", padding=8)
+        if spec["id"] in ("trim", "blur"):  # the film strip goes along the bottom of the dialog, full width
+            sbox = ttk.LabelFrame(frm, text="Film strip: keep / cut" if spec["id"] == "trim" else "Shapes and film strip: where each blur starts and ends", padding=8)
             sbox.grid(row=nrows + 1, column=0, columnspan=4, sticky="ew", pady=(12, 0))
         if spec["id"] == "atrim":  # audio file: no pictures, just the waveform with its two handles
             box.configure(text="Selection")
@@ -7757,10 +8454,10 @@ def gui():
             return
         strip_cfg = STRIP_OPS.get(spec["id"])
         is_trim = spec["id"] == "trim"
-        dim = {"w": 560, "h": 315} if (is_trim or spec["id"] == "crop") else ({"w": 480, "h": 185} if spec["id"] == "zoompan" else {"w": 430, "h": 245})  # picture slot size; Trim gets a bigger one and follows the window size
+        dim = {"w": 560, "h": 315} if (is_trim or spec["id"] == "crop") else ({"w": 480, "h": 185} if spec["id"] == "zoompan" else ({"w": 440, "h": 215} if spec["id"] == "blur" else {"w": 430, "h": 245}))  # picture slot size; Trim gets a bigger one and follows the window size
         holds = []
         base_w, base_h = dim["w"], dim["h"]
-        names = ["Frame: the gold box is what you keep. Drag to move it, mouse wheel to zoom.", "Result at this moment"] if spec["id"] == "zoompan" else ["Preview (the handle you moved last)"] if is_trim else (["Result of the crop"] if spec["id"] == "crop" else (["First clip", "Second clip (joined after it)"] if spec["id"] in ("join", "crossfade") else ["Before", "After (this is what the result will look like)"]))
+        names = ["Frame: the gold box is what you keep. Drag to move it, mouse wheel to zoom.", "Result at this moment"] if spec["id"] == "zoompan" else ["Draw shapes here: pick a tool below, then drag on the picture.", "Result at this moment"] if spec["id"] == "blur" else ["Preview (the handle you moved last)"] if is_trim else (["Result of the crop"] if spec["id"] == "crop" else (["First clip", "Second clip (joined after it)"] if spec["id"] in ("join", "crossfade") else ["Before", "After (this is what the result will look like)"]))
         labels = []
         name_lbl = None
         for nm in names:
@@ -7988,7 +8685,7 @@ def gui():
                     else:
                         paths.append(None)
                         msg = "Add at least one more clip to join."
-                elif spec["id"] == "zoompan":
+                elif spec["id"] in ("zoompan", "blur"):
                     t0 = (raw["__f"] * dur) if (raw.get("__f") is not None and dur) else (dur / 3 if dur else 0)
                     t0 = min(max(0.0, t0), max(0.0, dur - 0.2)) if dur else 0
                     f0, f1 = os.path.join(tmpd, f"b{n}.png"), os.path.join(tmpd, f"a{n}.png")
@@ -8104,6 +8801,12 @@ def gui():
                     pass
             st["after"] = top_.after(200 if strip_cfg else (350 if pos_var is not None else 600), kick)
         pos_cb["f"] = later
+        if spec["id"] == "blur" and pos_var is not None and "shapes" in tkvars and sbox is not None:
+            try:
+                zp_ed = blur_editor(top_, box, sbox, holds[0], tkvars, pos_var, st, dim, later, before=note, result_lab=labels[1], note=note, src_fn=cur_src)
+                st["resize_strip"] = lambda sw, th=None: zp_ed["resize"](sw - 4)
+            except Exception as e:  # noqa: BLE001
+                write_log(f"blur editor setup failed: {e!r}")
         if spec["id"] == "zoompan" and pos_var is not None and "keys" in tkvars:
             try:
                 zp_ed = zoompan_editor(top_, box, holds[0], tkvars, pos_var, st, dim, later, before=note, result_lab=labels[1], note=note, src_fn=cur_src)
