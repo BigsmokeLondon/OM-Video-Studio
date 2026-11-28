@@ -556,7 +556,7 @@ Finds faces in the video and covers them with a circle or square that follows ea
 
 ![Blur](images/tools/blur.png)
 
-Blur the whole picture. Strength runs from 1 to 30.
+Blur the whole picture, or only the shapes you draw on it (rectangle, circle or freehand), each for the part of the video you choose. Pick from seven kinds of blur: Box, Smooth, Pixelate, Frosted glass, Motion left-right, Motion up-down or Black out. Strength runs from 1 to 30, and Soft edge feathers the shape's border. Draw shapes on the picture, then use the film strip to set where each one starts and ends. Press Play preview to watch it before you run it.
 
 **Options:** Strength (1-30)
 
