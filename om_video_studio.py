@@ -1613,6 +1613,9 @@ def fx_graph(tool, o, w, h, dur=None):
     t1 = tsec(o["end"]) if str(o.get("end") or "").strip() else None
     if t1 is not None and t1 <= t0:
         raise ValueError("The end time must be after the start time.")
+    slack = float(o.get("__slack") or 0)
+    if slack:
+        t0, t1 = max(0.0, t0 - slack), (None if t1 is None else t1 + slack)
     if ent[3] is None:  # logo remover: one or more boxes "x y width height [@ from-to]" separated by ";" (a box without times uses Start/End)
         chain = []
         for part in re.split(r"[;\n]+", str(o.get("area") or "")):
@@ -1633,6 +1636,8 @@ def fx_graph(tool, o, w, h, dur=None):
                                  "Add @ from-to for the seconds it is there, and separate several areas with ;")
             px, py = max(1, round(x / 100 * w)), max(1, round(y / 100 * h))
             pw_, ph_ = max(2, min(w - px - 1, round(ww / 100 * w))), max(2, min(h - py - 1, round(hh / 100 * h)))
+            if slack:  # the live preview picture may sit a hair outside the times, so it is shown a little early / late
+                b0, b1 = max(0.0, b0 - slack), (None if b1 is None else b1 + slack)
             en = "" if (b0 <= 0 and b1 is None) else (":enable='gte(t,%.3f)'" % b0 if b1 is None else ":enable='between(t,%.3f,%.3f)'" % (b0, b1))
             chain.append("delogo=x=%d:y=%d:w=%d:h=%d%s" % (px, py, pw_, ph_, en))
         if not chain:
@@ -3523,6 +3528,8 @@ def preview_frame(spec, opts, src, t, out_png):
     tmp = tempfile.mkdtemp(prefix="ffprev_")
     try:
         c = Ctx(src, tmp, tmp)
+        if spec["id"] in _FX_IDS:
+            opts = dict(opts, __slack=0.12)
         j = next((x for x in spec["fn"](opts, c) if not x.get("func") and not x.get("raw_out")), None)
         if not j or "-i" not in j["args"]:
             return False
@@ -9096,7 +9103,7 @@ def gui():
                 return
             raw["__focus"] = st["focus"]
             raw["__w"], raw["__h"] = dim["w"], dim["h"]
-            raw["__t"] = st.get("focus_t") if spec["id"] == "gif" else None  # GIF: show the frame at the Start handle
+            raw["__t"] = st.get("focus_t") if (spec["id"] == "gif" or spec["id"] in _FX_IDS) else None  # GIF and the effects: show the frame at the handle you moved last
             raw["__f"] = pos_var.get() if pos_var is not None else None  # "Preview at" position (0..1)
             note.configure(text="Updating…")
             threading.Thread(target=work, args=(st["n"], raw), daemon=True).start()
