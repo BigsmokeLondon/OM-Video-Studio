@@ -3,7 +3,7 @@
 ![O.M. Video Studio demo](docs/images/demo.gif)
 
 Free point-and-click video, audio and image tools for Windows, powered by ffmpeg. Pick a file, press a button. No commands to learn.
-Trim, join, split, convert, compress, extract audio, subtitles, effects, GIFs, thumbnails, one-click social-media export and more (73 operations).
+Trim, join, split, convert, compress, extract audio, subtitles, effects, GIFs, thumbnails, one-click social-media export and more (77 operations).
 
 ## Screenshots
 
@@ -11,7 +11,7 @@ Trim, join, split, convert, compress, extract audio, subtitles, effects, GIFs, t
 |---|---|---|
 | [![Main window](docs/images/main-window.png)](docs/images/main-window.png) | [![Social export](docs/images/social-export.png)](docs/images/social-export.png) | [![Finished run](docs/images/finished-run.png)](docs/images/finished-run.png) |
 
-**New in 1.23.0:** **Blur is now a full tool.** Seven kinds of blur (Box, Smooth, Pixelate, Frosted glass, Motion left-right, Motion up-down, Black out), with soft edges. Blur the whole picture as before, or draw rectangles, circles or freehand shapes on the video and blur just those, or everything outside them. A film strip along the bottom sets where each shape starts and ends, and Play preview shows the result in a pop-out window. The old Blur settings give the same result as before. 73 tools.
+**New in 1.23.0:** **Blur is now a full tool.** Seven kinds of blur (Box, Smooth, Pixelate, Frosted glass, Motion left-right, Motion up-down, Black out), with soft edges. Blur the whole picture as before, or draw rectangles, circles or freehand shapes on the video and blur just those, or everything outside them. A film strip along the bottom sets where each shape starts and ends, and Play preview shows the result in a pop-out window. The old Blur settings give the same result as before. **Four new tools in Effects & Colour, with 45 effects:** Looks (VHS, old film, glitch, film grain, CRT scan lines, camera shake, teal and orange, vintage, neon, noir, strobe, dreamy glow), Colour grading (warmth, tint, vibrance, exposure, shadows, highlights, curves, hue, keep one colour, auto white balance and levels), Stylise (cartoon, sketch, emboss, posterize, painting, edge glow, RGB split, mirror, threshold, thermal) and Fix-ups (banding, flicker, lens distortion, dark video, colour cast, haze, soft skin, and a logo remover where you draw several boxes, each for its own seconds). Every effect has Before and After pictures and a film strip to choose where it applies. 77 tools in total.
 
 **New in 1.22.0:** **New tool: Zoom & Pan.** Zoom in and out and move across a video at different speeds. Scrub a timeline, use the mouse wheel to zoom and drag to pan, and set each move to Smooth, Steady, Slow start, Slow end or Jump. Press Play preview to watch the move in a pop-out window. Reframe the output (for example vertical) if you like. 73 tools.
 

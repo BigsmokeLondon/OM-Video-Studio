@@ -558,7 +558,7 @@ Finds faces in the video and covers them with a circle or square that follows ea
 
 Blur it all, or just shapes you draw, for times you choose. Shapes can be a rectangle, circle or freehand, each with its own start and end. Pick from seven kinds of blur: Box, Smooth, Pixelate, Frosted glass, Motion left-right, Motion up-down or Black out. Strength runs from 1 to 30, and Soft edge feathers the shape's border. Draw shapes on the picture, then use the film strip to set where each one starts and ends. Press Play preview to watch it before you run it.
 
-**Options:** Strength (1-30)
+**Options:** Type of blur; Strength (1-30); Where to blur; Soft edge (0-40); Shapes to blur (drawn on the picture)
 
 ### Sharpen
 
@@ -621,6 +621,38 @@ Slow down or speed up just one section of the video while the rest plays normall
 ![Deinterlace old footage](images/tools/deinterlace.png)
 
 Remove the comb-like lines from old interlaced footage, such as video from old camcorders or TV recordings.
+
+### Looks (VHS, old film, glitch, grain...)
+
+Give the video a look: VHS tape, old film, glitch, film grain, CRT scan lines, camera shake, teal and orange, vintage, neon, noir, strobe or dreamy glow. Pick the effect, set Strength (and the Second setting where the name says so), then use the film strip to choose which part of the video it covers. Before and After show the result at the moment you scrub to. Press Play 5 s sample to watch it.
+
+**Effects:** VHS tape; Old film (flicker and dust); Glitch (2nd = how often); Film grain; CRT scan lines; Camera shake (2nd = speed); Cinematic teal and orange; Warm faded vintage; Cyberpunk neon; Film noir (black and white, grainy); Flash / strobe (2nd = speed); Dreamy glow (2nd = spread)
+
+**Options:** Effect; Strength (0-100); Second setting (0-100; only some effects use it, see the name); Apply from (blank = the start); Apply until (blank = the end)
+
+### Colour grading
+
+Colour grading in simple steps: warmth, tint, vibrance, exposure, lift shadows, recover highlights, contrast curve, hue shift, keep one colour (the rest black and white), auto white balance, auto levels, equalise contrast, fade the colour, negative, or swap red and blue. Choose how much, and which part of the video, on the film strip.
+
+**Effects:** Warmth (low = cool, high = warm); Tint (low = green, high = magenta); Vibrance (low = muted, high = vivid); Exposure (low = darker, high = brighter); Lift shadows (show detail in the dark); Recover highlights (tame the bright); Contrast curve (punchier); Hue shift (rotate the colours); Keep one colour, rest black and white; Auto white balance; Auto levels (use the full range); Equalise contrast; Fade the colour (low = a little); Negative (invert colours); Swap red and blue
+
+**Options:** Effect; Strength (0-100); Second setting (0-100; only some effects use it, see the name); Colour to keep (for Keep one colour); Apply from (blank = the start); Apply until (blank = the end)
+
+### Stylise (cartoon, sketch, glow...)
+
+Artistic effects: cartoon, pencil sketch, emboss, posterize, painting, edge glow, RGB split, mirror (side or top), black and white threshold or thermal camera. Set Strength, and choose which part of the video it covers on the film strip.
+
+**Effects:** Cartoon (2nd = flatness); Pencil sketch; Emboss; Posterize (fewer colours); Painting (smooth and flat); Edge glow; RGB split (2nd = direction); Mirror (left half copied to the right); Mirror (top half copied to the bottom); Black and white threshold; Thermal camera
+
+**Options:** Effect; Strength (0-100); Second setting (0-100; only some effects use it, see the name); Apply from (blank = the start); Apply until (blank = the end)
+
+### Fix-ups (banding, flicker, lens, haze...)
+
+Repair tools: remove banding, remove flicker, fix lens distortion, brighten a dark video, fix a colour cast, fix washed-out footage, reduce haze, soften skin, steady small jitter, or remove a logo (type its area as x y width height in percent). Choose which part of the video it covers on the film strip.
+
+**Effects:** Remove banding (smooth gradients); Remove flicker (steady brightness); Fix lens distortion (low = barrel, high = pincushion); Brighten a dark video; Fix a colour cast (auto); Fix washed-out footage; Reduce haze; Soften skin (smooth but keep edges); Tame shaky small jitter (blend frames); Remove a logo or mark (set the area below)
+
+**Options:** Effect; Strength (0-100); Second setting (0-100; only some effects use it, see the name); Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo); Apply from (blank = the start); Apply until (blank = the end)
 
 ## Graphics-card (GPU) encoding
 
