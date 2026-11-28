@@ -1482,6 +1482,183 @@ def b_lut(o, c):
     return _vf(c, "_lut", f"lut3d=file={esc_path(o['lut'])}")
 
 
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Effects library: four tools (Looks, Colour grading, Stylise, Fix-ups), each a list of effects picked from a drop-down. Every effect has a
+# Strength (0-100) and sometimes a Second setting (0-100); each can be limited to part of the video with Start / End (drawn on the film strip).
+# An effect is a function (a, b, w, h, target) -> ffmpeg filter graph text using {i} for its input picture and {o} for its output, where
+# a and b are the two settings as 0-1 fractions (0.5 = the middle). Effects that only add detail (grain, glow...) keep the picture size.
+def _lin(chain):
+    return "{i}" + chain + "{o}"
+
+
+def _glowfx(a, b, w, h, tg):
+    return ("{i}split=2[g1][g2];[g2]gblur=sigma=%.1f[g3];[g1][g3]blend=all_mode=screen:all_opacity=%.2f{o}" % (6 + 40 * b, 0.25 + 0.75 * a))
+
+
+FX_COLOURS = {"Red": "0xE03030", "Orange": "0xF08A20", "Yellow": "0xF0D820", "Green": "0x30B050", "Cyan": "0x20C8D8", "Blue": "0x2050E0", "Purple": "0x8030D0", "Pink": "0xF060A8"}
+
+
+def _shake(a, b, w, h, tg):
+    z = 1.0 + 0.04 + 0.08 * a
+    ev = 6 + 30 * b
+    return _lin("scale=%d:%d,crop=%d:%d:x='(iw-%d)/2+(iw-%d)/2*sin(t*%.1f)':y='(ih-%d)/2+(ih-%d)/2*cos(t*%.1f)'" % (
+        2 * round(w * z / 2), 2 * round(h * z / 2), w, h, w, w, ev, h, h, ev * 1.17))
+
+
+def _mirror(vertical):
+    def f(a, b, w, h, tg):
+        if vertical:
+            return ("{i}split=2[m1][m2];[m1]crop=iw:ih/2:0:0[m3];[m2]crop=iw:ih/2:0:0,vflip[m4];[m3][m4]vstack{o}")
+        return ("{i}split=2[m1][m2];[m1]crop=iw/2:ih:0:0[m3];[m2]crop=iw/2:ih:0:0,hflip[m4];[m3][m4]hstack{o}")
+    return f
+
+
+def _cartoon(a, b, w, h, tg):
+    lv = max(3, int(round(10 - 6 * b)))
+    st = 256 // lv
+    return ("{i}split=2[c1][c2];[c1]bilateral=sigmaS=%.0f:sigmaR=0.25,format=rgb24,lutrgb=r='floor(val/%d)*%d':g='floor(val/%d)*%d':b='floor(val/%d)*%d'[c3];"
+            "[c2]format=gray,edgedetect=low=%.2f:high=%.2f,negate,format=rgb24[c4];[c3][c4]blend=all_mode=multiply:all_opacity=%.2f,format=yuv420p{o}"
+            % (4 + 12 * a, st, st, st, st, st, st, 0.12 - 0.08 * a, 0.3 - 0.15 * a, 0.6 + 0.4 * a))
+
+
+def _emboss(a, b, w, h, tg):
+    k = "-2 -1 0 -1 1 1 0 1 2"
+    return _lin("format=gray,convolution='%s:%s:%s:%s':0bias=128:1bias=128:2bias=128:3bias=128,format=yuv420p" % (k, k, k, k))
+
+
+def _posterize(a, b, w, h, tg):
+    lv = max(2, int(round(12 - 10 * a)))
+    st = 256 // lv
+    return _lin("format=rgb24,lutrgb=r='floor(val/%d)*%d':g='floor(val/%d)*%d':b='floor(val/%d)*%d',format=yuv420p" % (st, st, st, st, st, st))
+
+
+def _keepcolour(a, b, w, h, tg):
+    return _lin("colorhold=color=%s:similarity=%.2f:blend=%.2f" % (FX_COLOURS.get(tg, "0xE03030"), 0.08 + 0.5 * a, 0.05 + 0.3 * b))
+
+
+FX = {
+    "looks": [
+        ("VHS tape", 50, 50, lambda a, b, w, h, tg: _lin("gblur=sigma=%.2f,chromashift=crh=%d:cbh=%d,noise=alls=%d:allf=t,eq=saturation=%.2f:contrast=1.05,format=yuv420p" % (0.4 + 1.4 * a, -2 - 8 * a, 2 + 8 * a, 4 + 30 * a, 1.1 + 0.4 * a))),
+        ("Old film (flicker and dust)", 50, 50, lambda a, b, w, h, tg: _lin("colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131,noise=alls=%d:allf=t,eq=brightness='%.3f*sin(t*47)':eval=frame,vignette=angle=PI/5,format=yuv420p" % (8 + 40 * a, 0.02 + 0.06 * b))),
+        ("Glitch (2nd = how often)", 50, 50, lambda a, b, w, h, tg: _lin("rgbashift=rh=%d:bh=%d:gv=%d:edge=wrap:enable='lt(mod(t,%.1f),0.18)',noise=alls=%d:allf=t:enable='lt(mod(t,%.1f),0.18)'" % (-4 - 20 * a, 4 + 20 * a, 2 + 8 * a, 0.8 + 3 * (1 - b), 10 + 40 * a, 0.8 + 3 * (1 - b)))),
+        ("Film grain", 40, 50, lambda a, b, w, h, tg: _lin("noise=alls=%d:allf=t+u" % (5 + 55 * a))),
+        ("CRT scan lines", 50, 50, lambda a, b, w, h, tg: _lin("gblur=sigma=0.6,drawgrid=w=iw:h=%d:t=1:c=black@%.2f,eq=saturation=1.2:contrast=1.1" % (3 + round(4 * b), 0.1 + 0.5 * a))),
+        ("Camera shake (2nd = speed)", 40, 50, _shake),
+        ("Cinematic teal and orange", 50, 50, lambda a, b, w, h, tg: _lin("colorbalance=rs=%.2f:bs=%.2f:rh=%.2f:gh=%.2f:bh=%.2f,eq=contrast=%.2f:saturation=%.2f" % (-0.25 * a, 0.3 * a, 0.3 * a, 0.05 * a, -0.3 * a, 1 + 0.25 * a, 1 + 0.2 * a))),
+        ("Warm faded vintage", 50, 50, lambda a, b, w, h, tg: _lin("curves=all='0/%.2f 1/%.2f',colorbalance=rm=%.2f:bm=%.2f,eq=saturation=%.2f" % (0.08 * a, 1 - 0.06 * a, 0.12 * a, -0.12 * a, 1 - 0.25 * a))),
+        ("Cyberpunk neon", 50, 50, lambda a, b, w, h, tg: _lin("colorbalance=rs=%.2f:bs=%.2f:rh=%.2f:bh=%.2f:gh=%.2f,eq=contrast=1.15:saturation=%.2f" % (0.2 * a, 0.3 * a, 0.15 * a, 0.2 * a, -0.1 * a, 1 + 0.6 * a))),
+        ("Film noir (black and white, grainy)", 50, 40, lambda a, b, w, h, tg: _lin("hue=s=0,eq=contrast=%.2f:brightness=-0.03,noise=alls=%d:allf=t,vignette=angle=PI/4,format=yuv420p" % (1.2 + 0.6 * a, 5 + 25 * b))),
+        ("Flash / strobe (2nd = speed)", 40, 50, lambda a, b, w, h, tg: _lin("eq=brightness='if(lt(mod(t,%.2f),0.06),%.2f,0)':eval=frame" % (1.4 - 1.1 * b, 0.15 + 0.6 * a))),
+        ("Dreamy glow (2nd = spread)", 50, 50, _glowfx),
+    ],
+    "grade": [
+        ("Warmth (low = cool, high = warm)", 60, 50, lambda a, b, w, h, tg: _lin("colortemperature=temperature=%d" % (6500 + (a - 0.5) * 7000))),
+        ("Tint (low = green, high = magenta)", 50, 50, lambda a, b, w, h, tg: _lin("colorbalance=gs=%.2f:gm=%.2f:gh=%.2f" % (-(a - 0.5) * 0.6, -(a - 0.5) * 0.6, -(a - 0.5) * 0.6))),
+        ("Vibrance (low = muted, high = vivid)", 65, 50, lambda a, b, w, h, tg: _lin("vibrance=intensity=%.2f" % ((a - 0.5) * 4))),
+        ("Exposure (low = darker, high = brighter)", 55, 50, lambda a, b, w, h, tg: _lin("exposure=exposure=%.2f" % ((a - 0.5) * 4))),
+        ("Lift shadows (show detail in the dark)", 50, 50, lambda a, b, w, h, tg: _lin("curves=all='0/0 0.25/%.2f 1/1'" % (0.25 + 0.3 * a))),
+        ("Recover highlights (tame the bright)", 50, 50, lambda a, b, w, h, tg: _lin("curves=all='0/0 0.75/%.2f 1/1'" % (0.75 - 0.22 * a))),
+        ("Contrast curve (punchier)", 50, 50, lambda a, b, w, h, tg: _lin("curves=all='0/0 0.25/%.2f 0.75/%.2f 1/1'" % (0.25 - 0.12 * a, 0.75 + 0.12 * a))),
+        ("Hue shift (rotate the colours)", 25, 50, lambda a, b, w, h, tg: _lin("hue=h=%d" % (a * 360))),
+        ("Keep one colour, rest black and white", 40, 40, _keepcolour),
+        ("Auto white balance", 50, 50, lambda a, b, w, h, tg: _lin("grayworld")),
+        ("Auto levels (use the full range)", 80, 50, lambda a, b, w, h, tg: _lin("normalize=strength=%.2f" % a)),
+        ("Equalise contrast", 50, 50, lambda a, b, w, h, tg: _lin("histeq=strength=%.2f:intensity=%.2f" % (0.2 + 0.8 * a, 0.1 + 0.3 * b))),
+        ("Fade the colour (low = a little)", 40, 50, lambda a, b, w, h, tg: _lin("eq=saturation=%.2f" % (1 - a))),
+        ("Negative (invert colours)", 50, 50, lambda a, b, w, h, tg: _lin("negate")),
+        ("Swap red and blue", 50, 50, lambda a, b, w, h, tg: _lin("colorchannelmixer=rr=0:rb=1:br=1:bb=0")),
+    ],
+    "stylise": [
+        ("Cartoon (2nd = flatness)", 50, 40, _cartoon),
+        ("Pencil sketch", 50, 50, lambda a, b, w, h, tg: _lin("format=gray,edgedetect=low=%.2f:high=%.2f,negate,format=yuv420p" % (0.1 - 0.07 * a, 0.3 - 0.15 * a))),
+        ("Emboss", 50, 50, _emboss),
+        ("Posterize (fewer colours)", 50, 50, _posterize),
+        ("Painting (smooth and flat)", 50, 50, lambda a, b, w, h, tg: _lin("bilateral=sigmaS=%.0f:sigmaR=0.3,bilateral=sigmaS=%.0f:sigmaR=0.3" % (6 + 12 * a, 6 + 12 * a))),
+        ("Edge glow", 50, 50, lambda a, b, w, h, tg: _lin("edgedetect=mode=colormix:high=%.2f,eq=brightness=%.2f:saturation=2" % (0.3 - 0.2 * a, 0.02 * a))),
+        ("RGB split (2nd = direction)", 40, 50, lambda a, b, w, h, tg: _lin("rgbashift=rh=%d:bh=%d:rv=%d:bv=%d:edge=smear" % (-2 - 20 * a, 2 + 20 * a, round((b - 0.5) * 24), round((0.5 - b) * 24)))),
+        ("Mirror (left half copied to the right)", 50, 50, _mirror(False)),
+        ("Mirror (top half copied to the bottom)", 50, 50, _mirror(True)),
+        ("Black and white threshold", 50, 50, lambda a, b, w, h, tg: _lin("format=gray,lutyuv=y='if(gt(val,%d),255,0)',format=yuv420p" % (40 + 180 * a))),
+        ("Thermal camera", 50, 50, lambda a, b, w, h, tg: _lin("format=gray,pseudocolor=preset=heat,format=yuv420p")),
+    ],
+    "fixups": [
+        ("Remove banding (smooth gradients)", 50, 50, lambda a, b, w, h, tg: _lin("deband=1thr=%.3f:2thr=%.3f:3thr=%.3f:range=%d:blur=1" % (0.01 + 0.05 * a, 0.01 + 0.05 * a, 0.01 + 0.05 * a, 8 + 40 * b))),
+        ("Remove flicker (steady brightness)", 50, 50, lambda a, b, w, h, tg: _lin("deflicker=size=%d:mode=pm" % (3 + round(17 * a)))),
+        ("Fix lens distortion (low = barrel, high = pincushion)", 50, 50, lambda a, b, w, h, tg: _lin("lenscorrection=k1=%.3f:k2=%.3f" % ((a - 0.5) * 0.8, (a - 0.5) * 0.4))),
+        ("Brighten a dark video", 50, 50, lambda a, b, w, h, tg: _lin("eq=gamma=%.2f:brightness=%.3f,curves=all='0/0 0.3/%.2f 1/1'" % (1 + 1.2 * a, 0.04 * a, 0.3 + 0.2 * a))),
+        ("Fix a colour cast (auto)", 50, 50, lambda a, b, w, h, tg: _lin("grayworld")),
+        ("Fix washed-out footage", 60, 50, lambda a, b, w, h, tg: _lin("normalize=strength=%.2f,eq=saturation=%.2f:contrast=%.2f" % (a, 1 + 0.3 * a, 1 + 0.15 * a))),
+        ("Reduce haze", 50, 50, lambda a, b, w, h, tg: _lin("curves=all='0/0 0.3/%.2f 1/1',eq=saturation=%.2f,unsharp=5:5:%.2f" % (0.3 - 0.12 * a, 1 + 0.35 * a, 0.3 + 0.8 * b))),
+        ("Soften skin (smooth but keep edges)", 40, 50, lambda a, b, w, h, tg: _lin("bilateral=sigmaS=%.0f:sigmaR=%.2f" % (4 + 14 * a, 0.1 + 0.3 * b))),
+        ("Tame shaky small jitter (blend frames)", 40, 50, lambda a, b, w, h, tg: _lin("tmix=frames=%d" % (2 + round(4 * a)))),
+        ("Remove a logo or mark (set the area below)", 50, 50, None),  # needs the Area box, see fx_graph
+    ],
+}
+FX_TOOLS = {"looks": ("Looks (VHS, old film, glitch, grain...)", "Effects & Colour"), "grade": ("Colour grading", "Effects & Colour"),
+            "stylise": ("Stylise (cartoon, sketch, glow...)", "Effects & Colour"), "fixups": ("Fix-ups (banding, flicker, lens, haze...)", "Effects & Colour")}
+
+
+def fx_names(tool):
+    return [e[0] for e in FX[tool]]
+
+
+def fx_graph(tool, o, w, h, dur=None):
+    """The ffmpeg -filter_complex text (ending in [v]) for the chosen effect, limited to Start-End if given. Raises ValueError for bad input."""
+    ent = next((e for e in FX[tool] if e[0] == o.get("effect")), None)
+    if ent is None:
+        raise ValueError("Pick an effect.")
+    a = min(100, max(0, float(o.get("amt", ent[1])))) / 100.0
+    b = min(100, max(0, float(o.get("amt2", ent[2])))) / 100.0
+    if ent[3] is None:  # logo remover
+        parts = str(o.get("area") or "").replace("%", " ").replace(",", " ").split()
+        try:
+            x, y, ww, hh = [float(p_) for p_ in parts[:4]]
+        except ValueError:
+            raise ValueError("Type the area to remove as: x y width height, in percent of the picture (for example 80 4 16 10).")
+        if len(parts) < 4 or ww <= 0 or hh <= 0:
+            raise ValueError("Type the area to remove as: x y width height, in percent of the picture (for example 80 4 16 10).")
+        px, py = max(1, round(x / 100 * w)), max(1, round(y / 100 * h))
+        pw_, ph_ = max(2, min(w - px - 1, round(ww / 100 * w))), max(2, min(h - py - 1, round(hh / 100 * h)))
+        g = "{i}delogo=x=%d:y=%d:w=%d:h=%d{o}" % (px, py, pw_, ph_)
+    else:
+        g = ent[3](a, b, w, h, str(o.get("colour") or "Red"))
+    t0 = tsec(o["start"]) if str(o.get("start") or "").strip() else 0.0
+    t1 = tsec(o["end"]) if str(o.get("end") or "").strip() else None
+    if t1 is not None and t1 <= t0:
+        raise ValueError("The end time must be after the start time.")
+    if t0 <= 0 and t1 is None:
+        return g.replace("{i}", "[0:v]").replace("{o}", "[v]")
+    en = "gte(t,%.3f)" % t0 if t1 is None else "between(t,%.3f,%.3f)" % (t0, t1)
+    return "[0:v]split=2[fxb][fxi];" + g.replace("{i}", "[fxi]").replace("{o}", "[fxo]") + ";[fxb][fxo]overlay=enable='%s':shortest=0:format=auto[v]" % en
+
+
+def _fx_job(tool):
+    def fn(o, c):
+        if not c.w or not c.h:
+            raise ValueError("Could not read the size of this video.")
+        fg = fx_graph(tool, o, int(c.w), int(c.h), c.dur)
+        a = ["-i", c.src, "-filter_complex", fg, "-map", "[v]"] + (["-map", "0:a?", "-c:a", "copy"] if c.has_a else []) + vcodec()
+        return [job(a, c.out("_" + tool, ".mp4"), c.dur)]
+    return fn
+
+
+def _fx_opts(tool):
+    first = FX[tool][0]
+    opts = [O("effect", "Effect", "choice", first[0], fx_names(tool)),
+            O("amt", "Strength (0-100)", "int", first[1]),
+            O("amt2", "Second setting (0-100; only some effects use it, see the name)", "int", first[2])]
+    if tool == "grade":
+        opts.append(O("colour", "Colour to keep (for Keep one colour)", "choice", "Red", list(FX_COLOURS)))
+    if tool == "fixups":
+        opts.append(O("area", "Area to remove: x y width height in % (only for Remove a logo)", default="80 4 16 10"))
+    opts += [O("start", "Apply from (blank = the start)", default=""), O("end", "Apply until (blank = the end)", default="")]
+    return opts
+
+
+for _t, (_lab, _cat) in FX_TOOLS.items():
+    op(_cat, _t, _lab, _fx_opts(_t), tip="Pick an effect, set how strong it is, and choose which part of the video it covers on the film strip.")(_fx_job(_t))
+
+
 # Box blur.
 # ---------------------------------------------------------------------------------------------------------------------------------
 # Blur: seven kinds of blur, over the whole picture or only over shapes (rectangle, circle/oval, freehand) that each have a start and an end
@@ -3116,6 +3293,7 @@ SLIDERS = {
     ("vfade", "fin"): ("len", 0, 10), ("vfade", "fout"): ("len", 0, 10),
     ("crossfade", "tr"): ("len", 0.1, 5),
     ("drawtext", "start"): ("pos", 0, None), ("drawtext", "end"): ("posend", 0, None),
+    **{(t_, k_): v_ for t_ in ("looks", "grade", "stylise", "fixups") for k_, v_ in (("start", ("pos", 0, None)), ("end", ("posend", 0, None)), ("amt", ("inum", 0, 100)), ("amt2", ("inum", 0, 100)))},
     ("timer", "from"): ("num", 1, 600),
     ("ramp", "s"): ("len", 0, None), ("ramp", "e"): ("len", 0, None),
     ("faceblur", "size"): ("inum", 50, 400), ("faceblur", "strength"): ("inum", 1, 100), ("faceblurphoto", "size"): ("inum", 50, 400), ("faceblurphoto", "strength"): ("inum", 1, 100), ("faceblur", "hold"): ("num", 0, 3),
@@ -3217,6 +3395,10 @@ STRIP_OPS = {
     "trim": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True, bottom=True),
     "atrim": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True, audio=True),
     "drawtext": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True),
+    "looks": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True),
+    "grade": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True),
+    "stylise": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True),
+    "fixups": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True),
     "ramp": dict(a="s", b="e", mode="range", fa="num", fb="num", blank=False),
     "gif": dict(a="start", b="dur", mode="window", fa="ms", fb="num", blank=False),
 }
@@ -3342,7 +3524,7 @@ def preview_frame(spec, opts, src, t, out_png):
             i += 1
         if "-ss" not in out:
             k = out.index("-i")
-            out[k:k] = ["-ss", f"{max(0.0, t):.3f}"]
+            out[k:k] = (["-copyts"] if spec["id"] in _FX_IDS else []) + ["-ss", f"{max(0.0, t):.3f}"]  # -copyts: the effect's Start/End times stay the real ones
         cmd = [FFMPEG, "-hide_banner", "-nostdin", "-y", "-loglevel", "error"] + out + ["-an", "-frames:v", "1", out_png]
         r = subprocess.run(cmd, capture_output=True, timeout=40, cwd=j.get("cwd"), creationflags=NO_WINDOW)
         return r.returncode == 0 and os.path.exists(out_png) and os.path.getsize(out_png) > 0
@@ -3357,10 +3539,11 @@ def preview_frame(spec, opts, src, t, out_png):
 #  SAMPLE_OPS: effects, geometry, text and audio operations that work on one input. Operations that
 #  look at the time of the picture (title, timer, speed ramp) keep their real timeline by seeking on
 #  the OUTPUT side; everything else seeks on the input side (fast).
-SAMPLE_OPS = {"colour", "sharpen", "vdenoise", "vignette", "chroma", "vfade", "bw", "ramp", "deinterlace",
+SAMPLE_OPS = {"looks", "grade", "stylise", "fixups", "colour", "sharpen", "vdenoise", "vignette", "chroma", "vfade", "bw", "ramp", "deinterlace",
               "resize", "crop", "rotate", "flip", "aspect", "speed", "reverse", "drawtext", "timer", "watermark",
               "loudnorm", "volume", "tempo", "pitch", "denoise", "eq", "fade", "mix", "narration"}
-_OUT_SEEK_OPS = {"drawtext", "timer", "ramp"}
+_FX_IDS = ("looks", "grade", "stylise", "fixups")
+_OUT_SEEK_OPS = {"drawtext", "timer", "ramp", "looks", "grade", "stylise", "fixups"}
 _FROM_START_OPS = {"vfade", "fade"}
 _AUDIO_OUT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma", ".mka"}
 
@@ -3374,6 +3557,8 @@ def sample_start(spec, opts, dur, secs):
             return max(0.0, tsec(opts.get("start") or "0") - 1.0)
         if spec["id"] == "ramp":
             return max(0.0, float(opts.get("s") or 0) - 1.0)
+        if spec["id"] in _FX_IDS and str(opts.get("start") or "").strip():
+            return max(0.0, tsec(opts["start"]) - 1.0)
     except (ValueError, TypeError):
         pass
     return max(0.0, min(dur / 3.0, dur - secs)) if dur else 0.0
@@ -3768,7 +3953,7 @@ TOOL_ICONS = {"trim": "\u2702", "join": "\U0001F517", "split": "\u2797", "speed"
               "social": "\U0001F4F2", "compress": "\U0001F5DC", "extract": "\U0001F3B5", "loudnorm": "\U0001F50A", "silence": "\U0001F507",
               "volume": "\U0001F50A", "fade": "\U0001F305", "denoise": "\U0001F9F9", "narration": "\U0001F399", "thumb": "\U0001F5BC",
               "frames": "\U0001F39E", "gif": "\U0001F300", "watermark": "\U0001F4A7", "pip": "\U0001F5D7", "slideshow": "\U0001F304",
-              "burnsubs": "\U0001F4AC", "drawtext": "\U0001F524", "timer": "\u23F1", "colour": "\U0001F3A8", "blur": "\U0001F32B", "faceblur": "\U0001F648", "faceblurphoto": "\U0001F648", "zoompan": "\U0001F50D",
+              "burnsubs": "\U0001F4AC", "drawtext": "\U0001F524", "timer": "\u23F1", "colour": "\U0001F3A8", "blur": "\U0001F32B", "faceblur": "\U0001F648", "faceblurphoto": "\U0001F648", "zoompan": "\U0001F50D", "looks": "\U0001F4FC", "grade": "\U0001F3A8", "stylise": "\U0001F58C", "fixups": "\U0001F527",
               "bw": "\u26AB", "probe": "\U0001F50D"}
 # Light and dark colour sets; BRAND_* are the accent colours used for headers and the primary button.
 PALETTE = {
@@ -3873,6 +4058,10 @@ TOOL_DOCS = {
     # ---- Effects & Colour
     "colour": "Adjust brightness, contrast, saturation and gamma. The defaults give a small, pleasing lift. The dialog shows a preview of the result, and a Play sample button.",
     "lut": "Apply a colour 'look' from a .cube LUT file, like the presets sold for cinematic grading.",
+    "looks": "Give the video a look: VHS tape, old film, glitch, film grain, CRT scan lines, camera shake, teal and orange, vintage, neon, noir, strobe or dreamy glow. Pick the effect, set Strength (and the Second setting where the name says so), then use the film strip to choose which part of the video it covers. Before and After show the result at the moment you scrub to. Press Play 5 s sample to watch it.",
+    "grade": "Colour grading in simple steps: warmth, tint, vibrance, exposure, lift shadows, recover highlights, contrast curve, hue shift, keep one colour (the rest black and white), auto white balance, auto levels, equalise contrast, fade the colour, negative, or swap red and blue. Choose how much, and which part of the video, on the film strip.",
+    "stylise": "Artistic effects: cartoon, pencil sketch, emboss, posterize, painting, edge glow, RGB split, mirror (side or top), black and white threshold or thermal camera. Set Strength, and choose which part of the video it covers on the film strip.",
+    "fixups": "Repair tools: remove banding, remove flicker, fix lens distortion, brighten a dark video, fix a colour cast, fix washed-out footage, reduce haze, soften skin, steady small jitter, or remove a logo (type its area as x y width height in percent). Choose which part of the video it covers on the film strip.",
     "blur": "Blur it all, or just shapes you draw, for times you choose. Shapes can be a rectangle, circle or freehand, each with its own start and end. Pick from seven kinds of blur: Box, Smooth, Pixelate, Frosted glass, Motion left-right, Motion up-down or Black out. Strength runs from 1 to 30, and Soft edge feathers the shape's border. Draw shapes on the picture, then use the film strip to set where each one starts and ends. Press Play preview to watch it before you run it.",
     "zoompan": "Zoom in and out and move across the picture at different speeds, anywhere along the video. Scrub to a moment on the timeline, then turn the mouse wheel on the picture to zoom and drag to move the gold box: a marker appears in the Zoom or Pan lane. Slide markers left or right to change when things happen, pick one to change its speed style (Smooth, Steady, Slow start, Slow end or Jump) or its exact value, and right-click it to remove it. The picture moves between markers, so the gap between two markers sets how fast it zooms or moves. Press Play preview to watch the move in a separate window (a rough copy, no sound). Output size can keep the video as it is or reframe it, for example vertical for TikTok. The sound is kept.",
     "faceblurphoto": "Looks for faces in a photo and covers each one with a circle or a square: a blur, pixels, a plain black shape or an emoji picture (40 are built in). Size sets how big the cover is compared with the face (150 = a little larger than the face). Press on the After picture and drag outwards to add a cover for a face it missed, or choose which faces to cover. The result is saved next to the original as a new picture in the same format. Black is the safest cover; a light blur or pixelation can sometimes be recognised. No detector finds every face (small, turned-away or hidden faces can be missed), so always check the result before you share it.",
@@ -8801,6 +8990,14 @@ def gui():
                     pass
             st["after"] = top_.after(200 if strip_cfg else (350 if pos_var is not None else 600), kick)
         pos_cb["f"] = later
+        if spec["id"] in _FX_IDS and "effect" in tkvars and "amt" in tkvars:  # picking another effect resets Strength / Second setting to that effect's own defaults
+            def fx_defaults(*_):
+                ent_ = next((e_ for e_ in FX[spec["id"]] if e_[0] == tkvars["effect"].get()), None)
+                if ent_ is not None:
+                    tkvars["amt"].set(str(ent_[1]))
+                    if "amt2" in tkvars:
+                        tkvars["amt2"].set(str(ent_[2]))
+            tkvars["effect"].trace_add("write", fx_defaults)
         if spec["id"] == "blur" and pos_var is not None and "shapes" in tkvars and sbox is not None:
             try:
                 zp_ed = blur_editor(top_, box, sbox, holds[0], tkvars, pos_var, st, dim, later, before=note, result_lab=labels[1], note=note, src_fn=cur_src)
