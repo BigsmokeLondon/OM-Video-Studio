@@ -2,6 +2,10 @@
 
 All notable changes to O.M. Video Studio. Newest first. Downloads for every version are on the [releases page](https://github.com/BigsmokeLondon/OM-Video-Studio/releases).
 
+## 1.23.0 - 2026-11-28
+
+**Blur is now a full tool.** Seven kinds of blur (Box, Smooth, Pixelate, Frosted glass, Motion left-right, Motion up-down, Black out), with soft edges. Blur the whole picture as before, or draw rectangles, circles or freehand shapes on the video and blur just those, or everything outside them. A film strip along the bottom sets where each shape starts and ends, and Play preview shows the result in a pop-out window. The old Blur settings give the same result as before. **Four new tools in Effects & Colour, with 45 effects:** Looks (VHS, old film, glitch, film grain, CRT scan lines, camera shake, teal and orange, vintage, neon, noir, strobe, dreamy glow), Colour grading (warmth, tint, vibrance, exposure, shadows, highlights, curves, hue, keep one colour, auto white balance and levels), Stylise (cartoon, sketch, emboss, posterize, painting, edge glow, RGB split, mirror, threshold, thermal) and Fix-ups (banding, flicker, lens distortion, dark video, colour cast, haze, soft skin, and a logo remover where you draw several boxes, each for its own seconds). Every effect has Before and After pictures and a film strip to choose where it applies. 77 tools in total.
+
 ## 1.22.0 - 2026-11-27
 
 **New tool: Zoom & Pan.** Zoom in and out and move across a video at different speeds, anywhere along its length. A timeline under the picture has a Zoom lane and a Pan lane: scrub to a moment, turn the mouse wheel on the picture to zoom and drag to move the gold box, and a marker appears. Slide markers to change when things happen, and pick one to set its speed (Smooth, Steady, Slow start, Slow end or Jump) or type its exact value. The picture and the result follow the slider at once, and **Play preview** opens a separate window that plays the move (a rough copy, no sound; the saved video is full quality and keeps its sound). The output can stay the original size or be reframed, for example vertical for TikTok. 73 tools in total.
