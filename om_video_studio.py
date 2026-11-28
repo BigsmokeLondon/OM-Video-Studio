@@ -1651,6 +1651,31 @@ def fx_graph(tool, o, w, h, dur=None):
     return "[0:v]split=2[fxb][fxi];" + g.replace("{i}", "[fxi]").replace("{o}", "[fxo]") + ";[fxb][fxo]overlay=enable='%s':shortest=0:format=auto[v]" % en
 
 
+def logo_times(area, start, end, dur):
+    """[(from, to)] in seconds for each logo box in the Area text, in order (a box without times takes the Start / End boxes)."""
+    def one(v):
+        v = str(v or "").strip()
+        return tsec(v) if v else None
+    try:
+        g0, g1 = one(start) or 0.0, one(end)
+    except (ValueError, TypeError):
+        g0, g1 = 0.0, None
+    out = []
+    for part in re.split(r"[;\n]+", str(area or "")):
+        geo, _, tm = part.partition("@")
+        if len(geo.replace("%", " ").replace(",", " ").split()) < 4:
+            continue
+        a, b = g0, g1
+        try:
+            if tm.strip():
+                l_, _, r_ = tm.partition("-")
+                a, b = one(l_) or 0.0, one(r_)
+        except (ValueError, TypeError):
+            pass
+        out.append((a, dur if b is None else min(b, dur)))
+    return out
+
+
 def _fx_job(tool):
     def fn(o, c):
         if not c.w or not c.h:
@@ -3417,7 +3442,7 @@ STRIP_OPS = {
     "looks": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True),
     "grade": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True),
     "stylise": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True),
-    "fixups": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True),
+    "fixups": dict(a="start", b="end", mode="range", fa="ms", fb="ms", blank=True, logos=True),
     "ramp": dict(a="s", b="e", mode="range", fa="num", fb="num", blank=False),
     "gif": dict(a="start", b="dur", mode="window", fa="ms", fb="num", blank=False),
 }
@@ -6624,6 +6649,13 @@ def gui():
             else:
                 cv.create_rectangle(lo_, RULER, cs, h_, fill="#000000", stipple="gray50", width=0)
                 cv.create_rectangle(ce, RULER, hi_, h_, fill="#000000", stipple="gray50", width=0)
+            if cfg.get("logos") and "area" in tkvars and tkvars["effect"].get().startswith("Remove a logo"):  # hashed green band + number for each logo box
+                for k_, (a_, b_) in enumerate(logo_times(tkvars["area"].get(), tkvars[KA].get(), tkvars[KB].get(), d)):
+                    xa, xb = min(max(x_of(a_), lo_), hi_), min(max(x_of(b_), lo_), hi_)
+                    if xb - xa < 1:
+                        continue
+                    cv.create_rectangle(xa, RULER, xb, h_, fill="#22c55e", stipple="gray25", outline="#22c55e", width=2)
+                    cv.create_text(xa + 5, RULER + 3, text=str(k_ + 1), anchor="nw", fill="#ffffff", font=f_base)
             cv.create_rectangle(cs, RULER, ce, h_, outline=BRAND_GOLD, width=2)
             for x, side in ((xs, -1), (xe, 1)):
                 x = min(max(x, lo_ + 8), hi_ - 8)  # a handle beyond the zoomed view is shown at the edge so it can still be grabbed
@@ -6775,6 +6807,9 @@ def gui():
         cv.bind("<Leave>", lambda e: cv.delete("hov"))
         for v in (tkvars[KA], tkvars[KB]) + ((tkvars["more"],) if MORE else ()):
             v.trace_add("write", track)
+        if cfg.get("logos") and "area" in tkvars:  # the logo boxes are drawn on the strip, so redraw when they change
+            tkvars["area"].trace_add("write", lambda *_: redraw())
+            tkvars["effect"].trace_add("write", lambda *_: redraw())
 
         if MORE:
             def typing():
