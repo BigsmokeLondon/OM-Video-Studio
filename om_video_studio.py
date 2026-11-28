@@ -1483,9 +1483,228 @@ def b_lut(o, c):
 
 
 # Box blur.
-@op("Effects & Colour", "blur", "Blur", [O("amt", "Strength (1-30)", "int", 8)])
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Blur: seven kinds of blur, over the whole picture or only over shapes (rectangle, circle/oval, freehand) that each have a start and an end
+# time. Shapes are kept in one text line:  R x y w h @ from-to ; E x y w h @ from-to ; P x,y x,y x,y ... @ from-to
+# R = rectangle, E = oval (the rectangle's inscribed ellipse), P = freehand polygon. Positions are percent of the picture (0-100), times
+# are seconds (or m:ss); "@ from-to" is optional and an empty "to" means "until the end".
+BLUR_KINDS = ["Box (classic)", "Smooth (gaussian)", "Pixelate", "Frosted glass", "Motion left-right", "Motion up-down", "Black out"]
+BLUR_WHERE = ["Inside the shapes", "Everything outside the shapes"]
+
+
+def parse_blurshapes(text):
+    """The shapes text -> list of dicts {k: 'R'|'E'|'P', pts: [(x%, y%), ...], t0: seconds, t1: seconds or None}. Raises ValueError if unreadable."""
+    out = []
+    for part in re.split(r"[;\n]+", text or ""):
+        part = part.strip()
+        if not part:
+            continue
+        geo, _, tm = part.partition("@")
+        t0, t1 = 0.0, None
+        if tm.strip():
+            l_, _, r_ = tm.partition("-")
+            try:
+                t0 = tsec(l_.strip()) if l_.strip() else 0.0
+                t1 = tsec(r_.strip()) if r_.strip() else None
+            except (ValueError, TypeError):
+                raise ValueError(f"Cannot read the times in '{part}'")
+            if t1 is not None and t1 <= t0:
+                raise ValueError(f"The end time must be after the start in '{part}'")
+        tok = geo.split()
+        if not tok:
+            raise ValueError("Empty shape")
+        k = tok[0].upper()
+        try:
+            if k in ("R", "E"):
+                x, y, w, h = [float(v) for v in tok[1:5]]
+                if len(tok) != 5 or w <= 0 or h <= 0:
+                    raise ValueError
+                pts = [(x, y), (x + w, y + h)]
+            elif k == "P":
+                pts = [tuple(float(v) for v in t.split(",")) for t in tok[1:]]
+                if len(pts) < 3 or any(len(q_) != 2 for q_ in pts):
+                    raise ValueError
+            else:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"Cannot read the shape '{part}'")
+        pts = [(min(100.0, max(0.0, a)), min(100.0, max(0.0, b))) for a, b in pts]
+        out.append({"k": k, "pts": pts, "t0": max(0.0, t0), "t1": t1})
+    return out
+
+
+def _bs_num(v):
+    return ("%.2f" % v).rstrip("0").rstrip(".") or "0"
+
+
+def format_blurshapes(shapes):
+    parts = []
+    for s_ in shapes:
+        if s_["k"] in ("R", "E"):
+            (x0, y0), (x1, y1) = s_["pts"]
+            geo = f"{s_['k']} {_bs_num(x0)} {_bs_num(y0)} {_bs_num(x1 - x0)} {_bs_num(y1 - y0)}"
+        else:
+            geo = "P " + " ".join(f"{_bs_num(a)},{_bs_num(b)}" for a, b in s_["pts"])
+        if s_["t0"] > 0 or s_["t1"] is not None:
+            geo += f" @ {_bs_num(s_['t0'])}-{'' if s_['t1'] is None else _bs_num(s_['t1'])}"
+        parts.append(geo)
+    return "; ".join(parts)
+
+
+_BLUR_FROST = {}
+
+
+def blur_effect(np, cv2, img, kind, amt, rel, ab):
+    """A blurred copy of img (BGR). rel = longest side of the whole picture / 640, so the look is the same at any resolution;
+    ab = this picture's size / the real video's size (only 'Box (classic)' is measured in real pixels, like the old tool)."""
+    amt = max(1, min(30, int(amt)))
+    if kind.startswith("Black"):
+        return np.zeros_like(img)
+    if kind.startswith("Box"):
+        r = max(1, int(round(amt * ab)))
+        ks = (2 * r + 1, 2 * r + 1)
+        return cv2.blur(cv2.blur(img, ks), ks)
+    if kind.startswith("Smooth"):
+        return cv2.GaussianBlur(img, (0, 0), max(0.8, amt * rel * 0.8))
+    h, w = img.shape[:2]
+    if kind.startswith("Pixel"):
+        b = max(2, int(round(amt * rel)))
+        small = cv2.resize(img, (max(1, w // b), max(1, h // b)), interpolation=cv2.INTER_AREA)
+        return cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
+    if kind.startswith("Frosted"):
+        r = max(1, int(round(amt * rel * 0.5)))
+        key = (h, w, r)
+        if key not in _BLUR_FROST:
+            rng = np.random.default_rng(7)
+            yy, xx = np.indices((h, w))
+            _BLUR_FROST[key] = (np.clip(yy + rng.integers(-r, r + 1, (h, w)), 0, h - 1), np.clip(xx + rng.integers(-r, r + 1, (h, w)), 0, w - 1))
+            if len(_BLUR_FROST) > 6:
+                _BLUR_FROST.pop(next(iter(_BLUR_FROST)))
+        yy, xx = _BLUR_FROST[key]
+        return cv2.GaussianBlur(img[yy, xx], (0, 0), max(0.6, r * 0.35))
+    length = max(3, int(round(amt * rel * 2))) | 1
+    kern = np.ones((1, length), np.float32) / length if "left" in kind else np.ones((length, 1), np.float32) / length
+    return cv2.filter2D(img, -1, kern, borderType=cv2.BORDER_REPLICATE)
+
+
+def blur_mask(np, cv2, shapes, W, H, soft_px):
+    """Black picture with the given shapes filled white (and soft edges); uint8 H x W."""
+    m = np.zeros((H, W), np.uint8)
+    for s_ in shapes:
+        if s_["k"] == "R":
+            (x0, y0), (x1, y1) = s_["pts"]
+            cv2.rectangle(m, (int(round(x0 / 100 * W)), int(round(y0 / 100 * H))), (int(round(x1 / 100 * W)), int(round(y1 / 100 * H))), 255, -1)
+        elif s_["k"] == "E":
+            (x0, y0), (x1, y1) = s_["pts"]
+            cv2.ellipse(m, (int(round((x0 + x1) / 200 * W)), int(round((y0 + y1) / 200 * H))),
+                        (max(1, int(round((x1 - x0) / 200 * W))), max(1, int(round((y1 - y0) / 200 * H)))), 0, 0, 360, 255, -1)
+        else:
+            cv2.fillPoly(m, [np.array([(int(round(a / 100 * W)), int(round(b / 100 * H))) for a, b in s_["pts"]], np.int32)], 255)
+    if soft_px >= 1:
+        k = int(soft_px) * 2 + 1
+        m = cv2.GaussianBlur(m, (k, k), 0)
+    return m
+
+
+def blur_spec(o, shapes=None):
+    """Settings dict from the dialog's options."""
+    return {"kind": str(o.get("kind") or BLUR_KINDS[0]), "amt": int(o.get("amt", 8)), "soft": max(0, min(40, int(o.get("soft", 6) or 0))),
+            "outside": str(o.get("where") or "").startswith("Everything"),
+            "shapes": parse_blurshapes(o.get("shapes", "")) if shapes is None else shapes}
+
+
+def blur_apply(np, cv2, frame, spec, t, ab=1.0, cache=None):
+    """The picture at time t with the blur applied: returns a new picture, or the same one when nothing is blurred at that moment."""
+    H, W = frame.shape[:2]
+    shapes = spec["shapes"]
+    rel = max(W, H) / 640.0
+    if not shapes:  # no shapes at all = the whole picture, the whole video
+        return blur_effect(np, cv2, frame, spec["kind"], spec["amt"], rel, ab)
+    act = tuple(i for i, s_ in enumerate(shapes) if s_["t0"] - 1e-6 <= t and (s_["t1"] is None or t < s_["t1"]))
+    if not act:
+        return frame
+    cache = cache if cache is not None else {}
+    key = (act, W, H)
+    if key not in cache:
+        soft = spec["soft"] * rel
+        m = blur_mask(np, cv2, [shapes[i] for i in act], W, H, soft)
+        if spec["outside"]:
+            m = 255 - m
+        x, y, w, h = cv2.boundingRect(m)
+        cache.clear()
+        cache[key] = (m, (x, y, w, h))
+    m, (x, y, w, h) = cache[key]
+    if w <= 0 or h <= 0:
+        return frame
+    pad = int(max(spec["amt"] * rel * 3, spec["amt"] * ab * 2 + 4, 8))
+    x0, y0, x1, y1 = max(0, x - pad), max(0, y - pad), min(W, x + w + pad), min(H, y + h + pad)
+    roi = frame[y0:y1, x0:x1]
+    bl = blur_effect(np, cv2, roi, spec["kind"], spec["amt"], rel, ab)
+    mr = m[y0:y1, x0:x1]
+    out = frame.copy()
+    if spec["soft"] <= 0:
+        sel = mr > 127
+        out[y0:y1, x0:x1][sel] = bl[sel]
+    else:
+        a = (mr.astype(np.float32) / 255.0)[:, :, None]
+        out[y0:y1, x0:x1] = (roi * (1.0 - a) + bl * a).astype(np.uint8)
+    return out
+
+
+def _blur_job(c, o, outp):
+    def run(log, progress, cancel):
+        try:
+            import numpy as np
+            import cv2
+        except ImportError:
+            log("Blur with shapes needs the OpenCV and numpy Python packages. Install them with: pip install opencv-python-headless numpy "
+                "(the installer version of the app already has them, so if you see this there, please re-install).")
+            return 1
+        cv2.setNumThreads(max(1, (os.cpu_count() or 2) - 1))
+        spec = blur_spec(o)
+        W, H, fps, fps_s = _video_geometry(c)
+        if W < 16 or H < 16:
+            log("Could not read the size of this video.")
+            return 1
+        total = max(1, int(c.dur * fps))
+        cache = {}
+        return _frame_pipeline(c, outp, f"Blur ({spec['kind']}, strength {spec['amt']}): {len(spec['shapes'])} shape(s), about {total} pictures.",
+                               lambda frame, t: blur_apply(np, cv2, frame, spec, t, 1.0, cache), W, H, W, H, fps, fps_s, total, log, progress, cancel)
+    return run
+
+
+def blur_preview(o, src, t, out_png):
+    """One picture of the result at time t (used before the in-memory preview copy is ready)."""
+    import numpy as np
+    import cv2
+    tmp = out_png + ".src.png"
+    if not grab_frame(src, t, tmp):
+        return False
+    img = cv2.imread(tmp)
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    if img is None:
+        return False
+    spec = blur_spec(o)
+    ab = img.shape[1] / float(max(1, (probe(src) or {}).get("w") or img.shape[1]))
+    return bool(cv2.imwrite(out_png, blur_apply(np, cv2, img, spec, t, ab)))
+
+
+@op("Effects & Colour", "blur", "Blur",
+    [O("kind", "Type of blur", "choice", BLUR_KINDS[0], BLUR_KINDS),
+     O("amt", "Strength (1-30)", "int", 8),
+     O("where", "Where to blur", "choice", BLUR_WHERE[0], BLUR_WHERE),
+     O("soft", "Soft edge (0-40)", "int", 6),
+     O("shapes", "Shapes to blur (draw them on the picture; empty = the whole picture)", "text", "")],
+    tip="Blur the whole picture, or only the shapes you draw on it, each for the time you choose.")
 def b_blur(o, c):
-    return _vf(c, "_blur", f"boxblur={int(o['amt'])}:2")
+    spec = blur_spec(o)
+    if not spec["shapes"] and spec["kind"] == BLUR_KINDS[0]:  # the classic whole-picture box blur stays a plain, fast ffmpeg filter
+        return _vf(c, "_blur", f"boxblur={int(o['amt'])}:2")
+    outp = c.out("_blur", ".mp4")
+    return [job([], outp, c.dur, func=_blur_job(c, o, outp), pc=True)]
 
 
 # ---------------------------------------------------------------- FACE BLUR (super tool)
@@ -2311,6 +2530,87 @@ def _video_geometry(c):
     return W, H, fps, fps_s
 
 
+def _frame_pipeline(c, outp, label, frame_fn, W, H, oW, oH, fps, fps_s, total, log, progress, cancel):
+    """Pure-Python video pipeline shared by Zoom & Pan and Blur: ffmpeg decodes the pictures into a pipe, frame_fn(frame, t) makes the new
+    picture (an oH x oW x 3 BGR numpy array), and a second ffmpeg encodes them again with the original sound. Returns 0 on success."""
+    import numpy as np
+    dec = [FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", c.src, "-an", "-sn", "-dn",
+           "-vf", f"scale={W}:{H},setsar=1", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+    enc = [FFMPEG, "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
+           "-s", f"{oW}x{oH}", "-r", fps_s, "-i", "-", "-i", c.src, "-map", "0:v:0", "-map", "1:a?",
+           "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"] + vcodec(18) + AAC + \
+          ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", outp]
+    log(label)
+    pd = subprocess.Popen(dec, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+    pe = subprocess.Popen(enc, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+    errs, derrs = [], []
+    te = threading.Thread(target=lambda: [errs.append(x.decode("utf-8", "replace").rstrip()) for x in pe.stderr], daemon=True)
+    td = threading.Thread(target=lambda: [derrs.append(x.decode("utf-8", "replace").rstrip()) for x in pd.stderr], daemon=True)
+    te.start()
+    td.start()
+    fsz = W * H * 3
+    fi = 0
+    ok = True
+    try:
+        while True:
+            if cancel.is_set():
+                ok = False
+                break
+            buf = pd.stdout.read(fsz)
+            if len(buf) < fsz:
+                break
+            out = frame_fn(np.frombuffer(buf, np.uint8).reshape(H, W, 3), fi / fps)
+            try:
+                pe.stdin.write(out.tobytes())
+            except (BrokenPipeError, OSError):
+                ok = False
+                break
+            fi += 1
+            if fi % 5 == 0:
+                progress(min(0.99, fi / total))
+    finally:
+        try:
+            pd.stdout.close()
+        except Exception:  # noqa: BLE001
+            pass
+        if not ok:
+            pd.kill()
+        try:
+            pe.stdin.close()
+        except Exception:  # noqa: BLE001
+            pass
+        if not ok:
+            pe.kill()
+        pd.wait()
+        pe.wait()
+        te.join(timeout=5)
+        td.join(timeout=5)
+
+    def drop_partial():
+        try:
+            if os.path.exists(outp):
+                os.remove(outp)
+        except OSError:
+            pass
+    if not ok:
+        if cancel.is_set():
+            log("Cancelled.")
+        else:
+            for x in errs[-5:]:
+                log(x)
+        drop_partial()
+        return 1
+    if pe.returncode != 0 or fi == 0:
+        for x in (errs or derrs)[-5:]:
+            log(x)
+        drop_partial()
+        return pe.returncode or 1
+    if pd.returncode not in (0, None) or derrs:
+        log("Warning: the video could not be read to the end, so the result may be shorter than the original. " + (derrs[-1] if derrs else ""))
+    progress(1.0)
+    return 0
+
+
 def _zoompan_job(c, o, outp):
     def run(log, progress, cancel):
         try:
@@ -2328,84 +2628,12 @@ def _zoompan_job(c, o, outp):
             return 1
         oW, oH = zp_out_size(o, W, H)
         total = max(1, int(c.dur * fps))
-        dec = [FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", c.src, "-an", "-sn", "-dn",
-               "-vf", f"scale={W}:{H},setsar=1", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
-        enc = [FFMPEG, "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
-               "-s", f"{oW}x{oH}", "-r", fps_s, "-i", "-", "-i", c.src, "-map", "0:v:0", "-map", "1:a?",
-               "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"] + vcodec(18) + AAC + \
-              ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", outp]
-        log(f"Zoom & Pan: {W}x{H} -> {oW}x{oH}, {len(zk)} zoom marker(s), {len(pk)} pan marker(s), about {total} pictures.")
-        pd = subprocess.Popen(dec, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
-        pe = subprocess.Popen(enc, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
-        errs, derrs = [], []
-        te = threading.Thread(target=lambda: [errs.append(x.decode("utf-8", "replace").rstrip()) for x in pe.stderr], daemon=True)
-        td = threading.Thread(target=lambda: [derrs.append(x.decode("utf-8", "replace").rstrip()) for x in pd.stderr], daemon=True)
-        te.start()
-        td.start()
-        fsz = W * H * 3
-        fi = 0
-        ok = True
-        try:
-            while True:
-                if cancel.is_set():
-                    ok = False
-                    break
-                buf = pd.stdout.read(fsz)
-                if len(buf) < fsz:
-                    break
-                frame = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
-                t = fi / fps
-                px, py = zp_pan_at(pk, t)
-                out = zp_render(np, cv2, frame, zp_window(W, H, oW, oH, zp_zoom_at(zk, t), px, py), oW, oH)
-                try:
-                    pe.stdin.write(out.tobytes())
-                except (BrokenPipeError, OSError):
-                    ok = False
-                    break
-                fi += 1
-                if fi % 5 == 0:
-                    progress(min(0.99, fi / total))
-        finally:
-            try:
-                pd.stdout.close()
-            except Exception:  # noqa: BLE001
-                pass
-            if not ok:
-                pd.kill()
-            try:
-                pe.stdin.close()
-            except Exception:  # noqa: BLE001
-                pass
-            if not ok:
-                pe.kill()
-            pd.wait()
-            pe.wait()
-            te.join(timeout=5)
-            td.join(timeout=5)
 
-        def drop_partial():
-            try:
-                if os.path.exists(outp):
-                    os.remove(outp)
-            except OSError:
-                pass
-        if not ok:
-            if cancel.is_set():
-                log("Cancelled.")
-            else:
-                for x in errs[-5:]:
-                    log(x)
-            drop_partial()
-            return 1
-        if pe.returncode != 0 or fi == 0:
-            for x in (errs or derrs)[-5:]:
-                log(x)
-            drop_partial()
-            return pe.returncode or 1
-        if pd.returncode not in (0, None) or derrs:
-            log("Warning: the video could not be read to the end, so the result may be shorter than the original. " + (derrs[-1] if derrs else ""))
-        progress(1.0)
-        return 0
+        def frame_fn(frame, t):
+            px, py = zp_pan_at(pk, t)
+            return zp_render(np, cv2, frame, zp_window(W, H, oW, oH, zp_zoom_at(zk, t), px, py), oW, oH)
+        return _frame_pipeline(c, outp, f"Zoom & Pan: {W}x{H} -> {oW}x{oH}, {len(zk)} zoom marker(s), {len(pk)} pan marker(s), about {total} pictures.",
+                               frame_fn, W, H, oW, oH, fps, fps_s, total, log, progress, cancel)
     return run
 
 
@@ -8451,6 +8679,8 @@ def selftest():
         raw = default_opts(spec)
         if spec["id"] == "zoompan":  # needs markers to do anything
             raw["keys"] = "Z 0 1; Z 1 2 slow end; P 0 50 50; P 1 30 40 steady"
+        if spec["id"] == "blur":  # the default (whole picture, box) is the plain ffmpeg path; test the shapes path with times too
+            raw["kind"], raw["shapes"] = "Frosted glass", "R 10 10 40 40 @ 0.5-1.5; E 50 40 30 40; P 5,60 40,60 20,95 @ 1-"
         assets = {"audio": music, "image": pic, "sub": srt, "lut": cube, "video": clip, "any": music}
         for s in spec["opts"]:
             if s["type"] == "file" and not (spec["id"] == "chroma" and s["key"] == "bgimg"):
