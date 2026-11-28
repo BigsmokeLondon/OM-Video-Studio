@@ -1609,23 +1609,37 @@ def fx_graph(tool, o, w, h, dur=None):
         raise ValueError("Pick an effect.")
     a = min(100, max(0, float(o.get("amt", ent[1])))) / 100.0
     b = min(100, max(0, float(o.get("amt2", ent[2])))) / 100.0
-    if ent[3] is None:  # logo remover
-        parts = str(o.get("area") or "").replace("%", " ").replace(",", " ").split()
-        try:
-            x, y, ww, hh = [float(p_) for p_ in parts[:4]]
-        except ValueError:
-            raise ValueError("Type the area to remove as: x y width height, in percent of the picture (for example 80 4 16 10).")
-        if len(parts) < 4 or ww <= 0 or hh <= 0:
-            raise ValueError("Type the area to remove as: x y width height, in percent of the picture (for example 80 4 16 10).")
-        px, py = max(1, round(x / 100 * w)), max(1, round(y / 100 * h))
-        pw_, ph_ = max(2, min(w - px - 1, round(ww / 100 * w))), max(2, min(h - py - 1, round(hh / 100 * h)))
-        g = "{i}delogo=x=%d:y=%d:w=%d:h=%d{o}" % (px, py, pw_, ph_)
-    else:
-        g = ent[3](a, b, w, h, str(o.get("colour") or "Red"))
     t0 = tsec(o["start"]) if str(o.get("start") or "").strip() else 0.0
     t1 = tsec(o["end"]) if str(o.get("end") or "").strip() else None
     if t1 is not None and t1 <= t0:
         raise ValueError("The end time must be after the start time.")
+    if ent[3] is None:  # logo remover: one or more boxes "x y width height [@ from-to]" separated by ";" (a box without times uses Start/End)
+        chain = []
+        for part in re.split(r"[;\n]+", str(o.get("area") or "")):
+            if not part.strip():
+                continue
+            geo, _, tm = part.partition("@")
+            try:
+                x, y, ww, hh = [float(p_) for p_ in geo.replace("%", " ").replace(",", " ").split()[:4]]
+                if ww <= 0 or hh <= 0:
+                    raise ValueError
+                b0, b1 = t0, t1
+                if tm.strip():
+                    l_, _, r_ = tm.partition("-")
+                    b0 = tsec(l_.strip()) if l_.strip() else 0.0
+                    b1 = tsec(r_.strip()) if r_.strip() else None
+            except (ValueError, TypeError):
+                raise ValueError("Type each area to remove as: x y width height, in percent of the picture (for example 80 4 16 10). "
+                                 "Add @ from-to for the seconds it is there, and separate several areas with ;")
+            px, py = max(1, round(x / 100 * w)), max(1, round(y / 100 * h))
+            pw_, ph_ = max(2, min(w - px - 1, round(ww / 100 * w))), max(2, min(h - py - 1, round(hh / 100 * h)))
+            en = "" if (b0 <= 0 and b1 is None) else (":enable='gte(t,%.3f)'" % b0 if b1 is None else ":enable='between(t,%.3f,%.3f)'" % (b0, b1))
+            chain.append("delogo=x=%d:y=%d:w=%d:h=%d%s" % (px, py, pw_, ph_, en))
+        if not chain:
+            raise ValueError("Draw a box over the logo first.")
+        return "[0:v]" + ",".join(chain) + "[v]"
+    else:
+        g = ent[3](a, b, w, h, str(o.get("colour") or "Red"))
     if t0 <= 0 and t1 is None:
         return g.replace("{i}", "[0:v]").replace("{o}", "[v]")
     en = "gte(t,%.3f)" % t0 if t1 is None else "between(t,%.3f,%.3f)" % (t0, t1)
@@ -1650,7 +1664,7 @@ def _fx_opts(tool):
     if tool == "grade":
         opts.append(O("colour", "Colour to keep (for Keep one colour)", "choice", "Red", list(FX_COLOURS)))
     if tool == "fixups":
-        opts.append(O("area", "Area to remove: x y width height in % (only for Remove a logo)", default="80 4 16 10"))
+        opts.append(O("area", "Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)", default="80 4 16 10"))
     opts += [O("start", "Apply from (blank = the start)", default=""), O("end", "Apply until (blank = the end)", default="")]
     return opts
 
@@ -8589,12 +8603,21 @@ def gui():
         cv = tk.Canvas(hold, highlightthickness=0, bd=0, bg="#101010", cursor="crosshair")
         S = {"img": None, "ox": 0, "oy": 0, "drag": None, "on": False}
 
-        def area():
-            try:
-                v = [float(x) for x in str(tkvars["area"].get()).replace("%", " ").replace(",", " ").split()[:4]]
-                return v if len(v) == 4 else None
-            except ValueError:
-                return None
+        def boxes():
+            """[(x, y, w, h, 'times text')] from the Area text (several boxes are separated by ;)."""
+            out = []
+            for part in re.split(r"[;\n]+", str(tkvars["area"].get())):
+                geo, _, tm = part.partition("@")
+                try:
+                    v = [float(x) for x in geo.replace("%", " ").replace(",", " ").split()[:4]]
+                except ValueError:
+                    continue
+                if len(v) == 4:
+                    out.append((v[0], v[1], v[2], v[3], tm.strip()))
+            return out
+
+        def put(bl):
+            tkvars["area"].set("; ".join(" ".join(("%.1f" % v).rstrip("0").rstrip(".") for v in b[:4]) + (" @ " + b[4] if b[4] else "") for b in bl))
 
         def draw(*_):
             try:
@@ -8604,12 +8627,15 @@ def gui():
                     cv.create_text(10, 10, anchor="nw", text="loading…", fill="#9aa7b4")
                     return
                 cv.create_image(S["ox"], S["oy"], image=img, anchor="nw")
-                cv.create_text(S["ox"] + 6, S["oy"] + 4, anchor="nw", text="Drag a box over the logo", fill="#ffffff", font=f_small)
-                a = S["drag"] and S["drag"]["box"] or area()
-                if a:
-                    iw, ih = img.width(), img.height()
-                    x0, y0 = S["ox"] + a[0] / 100 * iw, S["oy"] + a[1] / 100 * ih
-                    cv.create_rectangle(x0, y0, x0 + a[2] / 100 * iw, y0 + a[3] / 100 * ih, outline=GOLD, width=2)
+                cv.create_text(S["ox"] + 6, S["oy"] + 4, anchor="nw", text="Drag a box over each logo", fill="#ffffff", font=f_small)
+                iw, ih = img.width(), img.height()
+                bl = [(b[0], b[1], b[2], b[3], b[4], str(i + 1)) for i, b in enumerate(boxes())]
+                if S["drag"] and S["drag"]["box"]:
+                    bl.append(tuple(S["drag"]["box"]) + ("", "+"))
+                for b in bl:
+                    x0, y0 = S["ox"] + b[0] / 100 * iw, S["oy"] + b[1] / 100 * ih
+                    cv.create_rectangle(x0, y0, x0 + b[2] / 100 * iw, y0 + b[3] / 100 * ih, outline=GOLD, width=2)
+                    cv.create_text(x0 + 3, y0 + 2, anchor="nw", text=b[5] + (f"  {b[4]}" if b[4] else ""), fill=GOLD, font=f_small)
             except tk.TclError:
                 pass
 
@@ -8649,8 +8675,18 @@ def gui():
         def release(_e):
             d, S["drag"] = S["drag"], None
             if d and d["box"] and d["box"][2] >= 1 and d["box"][3] >= 1:
-                tkvars["area"].set(" ".join(("%.1f" % v).rstrip("0").rstrip(".") for v in d["box"]))
+                st_, en_ = str(tkvars["start"].get()).strip() if "start" in tkvars else "", str(tkvars["end"].get()).strip() if "end" in tkvars else ""
+                tm = f"{st_ or '0'}-{en_}" if (st_ or en_) else ""  # the box takes the Start / End shown on the film strip when you draw it
+                put(boxes() + [tuple(d["box"]) + (tm,)])
             draw()
+
+        def undo(*_):
+            bl = boxes()
+            if bl:
+                put(bl[:-1])
+
+        def clear(*_):
+            tkvars["area"].set("")
 
         def show(on):
             S["on"] = on
@@ -8664,7 +8700,7 @@ def gui():
         cv.bind("<ButtonRelease-1>", release)
         cv.bind("<Configure>", layout)
         tkvars["area"].trace_add("write", draw)
-        return {"set_image": set_image, "show": show}
+        return {"set_image": set_image, "show": show, "undo": undo, "clear": clear}
 
     def attach_preview(top_, frm, spec, getters, tkvars, nrows):
         def cur_src(raw=None):
@@ -9085,6 +9121,11 @@ def gui():
             tkvars["effect"].trace_add("write", fx_defaults)
             if spec["id"] == "fixups" and "area" in tkvars:
                 area_ed = area_editor(holds[0], tkvars, dim)
+                arow = ttk.Frame(box)
+                arow.pack(fill="x", pady=(0, 4), before=note)
+                ttk.Button(arow, text="Undo last box", command=area_ed["undo"]).pack(side="left", padx=(0, 6))
+                ttk.Button(arow, text="Clear boxes", command=area_ed["clear"]).pack(side="left", padx=(0, 8))
+                ttk.Label(arow, text="Each box you draw takes the Start / End on the film strip.", style="Muted.TLabel").pack(side="left")
 
                 def fx_area_mode(*_):
                     area_ed["show"](tkvars["effect"].get().startswith("Remove a logo"))

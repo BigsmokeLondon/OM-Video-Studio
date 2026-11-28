@@ -20,7 +20,7 @@ TR = {
     "ur": {
         'Apply from (blank = the start)': 'یہاں سے لاگو کریں (خالی = شروع)',
         'Apply until (blank = the end)': 'یہاں تک لاگو کریں (خالی = آخر)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'ہٹانے کا علاقہ: x y چوڑائی اونچائی فیصد میں (صرف لوگو ہٹانے کے لیے)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'ہٹانے کا علاقہ: x y چوڑائی اونچائی فیصد میں (صرف لوگو ہٹانے کے لیے)',
         'Colour grading': 'رنگ کی درستگی',
         'Colour to keep (for Keep one colour)': 'رکھنے کا رنگ (ایک رنگ رکھیں کے لیے)',
         'Fix-ups (banding, flicker, lens, haze...)': 'مرمتیں (بینڈنگ، فلکر، لینز، دھند...)',
@@ -329,7 +329,7 @@ TR = {
     "bn": {
         'Apply from (blank = the start)': 'এখান থেকে প্রয়োগ করুন (খালি = শুরু)',
         'Apply until (blank = the end)': 'এই পর্যন্ত প্রয়োগ করুন (খালি = শেষ)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'সরানোর এলাকা: x y প্রস্থ উচ্চতা, শতাংশে (শুধু লোগো সরাতে)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'সরানোর এলাকা: x y প্রস্থ উচ্চতা, শতাংশে (শুধু লোগো সরাতে)',
         'Colour grading': 'রঙ গ্রেডিং',
         'Colour to keep (for Keep one colour)': 'রাখার রঙ (এক রঙ রাখুন-এর জন্য)',
         'Fix-ups (banding, flicker, lens, haze...)': 'সংশোধন (ব্যান্ডিং, ফ্লিকার, লেন্স, কুয়াশা...)',
@@ -638,7 +638,7 @@ TR = {
     "ne": {
         'Apply from (blank = the start)': 'यहाँबाट लागू गर्नुहोस् (खाली = सुरु)',
         'Apply until (blank = the end)': 'यहाँसम्म लागू गर्नुहोस् (खाली = अन्त्य)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'हटाउने क्षेत्र: x y चौडाइ उचाइ प्रतिशतमा (लोगो हटाउन मात्र)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'हटाउने क्षेत्र: x y चौडाइ उचाइ प्रतिशतमा (लोगो हटाउन मात्र)',
         'Colour grading': 'रङ ग्रेडिङ',
         'Colour to keep (for Keep one colour)': 'राख्ने रङ (एक रङ राख्नुहोस्का लागि)',
         'Fix-ups (banding, flicker, lens, haze...)': 'मर्मत (ब्यान्डिङ, फ्लिकर, लेन्स, कुहिरो...)',
@@ -947,7 +947,7 @@ TR = {
     "ar": {
         'Apply from (blank = the start)': 'طبّق من (فارغ = البداية)',
         'Apply until (blank = the end)': 'طبّق حتى (فارغ = النهاية)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'منطقة الإزالة: x y العرض الارتفاع بالنسبة المئوية (لإزالة الشعار فقط)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'منطقة الإزالة: x y العرض الارتفاع بالنسبة المئوية (لإزالة الشعار فقط)',
         'Colour grading': 'تدرج الألوان',
         'Colour to keep (for Keep one colour)': 'اللون المراد إبقاؤه (لخيار إبقاء لون واحد)',
         'Fix-ups (banding, flicker, lens, haze...)': 'إصلاحات (تدرج، وميض، عدسة، ضباب...)',
@@ -1256,7 +1256,7 @@ TR = {
     "ru": {
         'Apply from (blank = the start)': 'Применить с (пусто = с начала)',
         'Apply until (blank = the end)': 'Применить до (пусто = до конца)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'Область удаления: x y ширина высота в % (только для удаления логотипа)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Область удаления: x y ширина высота в % (только для удаления логотипа)',
         'Colour grading': 'Цветокоррекция',
         'Colour to keep (for Keep one colour)': 'Какой цвет оставить (для «Оставить один цвет»)',
         'Fix-ups (banding, flicker, lens, haze...)': 'Исправления (бэндинг, мерцание, объектив, дымка...)',
@@ -1565,7 +1565,7 @@ TR = {
     "hi": {
         'Apply from (blank = the start)': 'यहाँ से लागू करें (खाली = शुरू)',
         'Apply until (blank = the end)': 'यहाँ तक लागू करें (खाली = अंत)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'हटाने का क्षेत्र: x y चौड़ाई ऊँचाई प्रतिशत में (केवल लोगो हटाने के लिए)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'हटाने का क्षेत्र: x y चौड़ाई ऊँचाई प्रतिशत में (केवल लोगो हटाने के लिए)',
         'Colour grading': 'रंग ग्रेडिंग',
         'Colour to keep (for Keep one colour)': 'रखने का रंग (एक रंग रखें के लिए)',
         'Fix-ups (banding, flicker, lens, haze...)': 'सुधार (बैंडिंग, फ्लिकर, लेंस, धुंध...)',
@@ -1874,7 +1874,7 @@ TR = {
     "pa": {
         'Apply from (blank = the start)': 'ਇੱਥੋਂ ਲਾਗੂ ਕਰੋ (ਖਾਲੀ = ਸ਼ੁਰੂ)',
         'Apply until (blank = the end)': 'ਇੱਥੋਂ ਤੱਕ ਲਾਗੂ ਕਰੋ (ਖਾਲੀ = ਅੰਤ)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'ਹਟਾਉਣ ਦਾ ਖੇਤਰ: x y ਚੌੜਾਈ ਉਚਾਈ ਫੀਸਦੀ ਵਿੱਚ (ਸਿਰਫ਼ ਲੋਗੋ ਹਟਾਉਣ ਲਈ)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'ਹਟਾਉਣ ਦਾ ਖੇਤਰ: x y ਚੌੜਾਈ ਉਚਾਈ ਫੀਸਦੀ ਵਿੱਚ (ਸਿਰਫ਼ ਲੋਗੋ ਹਟਾਉਣ ਲਈ)',
         'Colour grading': 'ਰੰਗ ਗ੍ਰੇਡਿੰਗ',
         'Colour to keep (for Keep one colour)': 'ਰੱਖਣ ਦਾ ਰੰਗ (ਇੱਕ ਰੰਗ ਰੱਖੋ ਲਈ)',
         'Fix-ups (banding, flicker, lens, haze...)': 'ਮੁਰੰਮਤ (ਬੈਂਡਿੰਗ, ਫਲਿਕਰ, ਲੈਂਸ, ਧੁੰਦ...)',
@@ -2183,7 +2183,7 @@ TR = {
     "es": {
         'Apply from (blank = the start)': 'Aplicar desde (vacío = el principio)',
         'Apply until (blank = the end)': 'Aplicar hasta (vacío = el final)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'Zona a quitar: x y ancho alto en % (solo para quitar un logo)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Zona a quitar: x y ancho alto en % (solo para quitar un logo)',
         'Colour grading': 'Corrección de color',
         'Colour to keep (for Keep one colour)': 'Color a conservar (para Conservar un color)',
         'Fix-ups (banding, flicker, lens, haze...)': 'Reparaciones (bandas, parpadeo, lente, neblina...)',
@@ -2492,7 +2492,7 @@ TR = {
     "fr": {
         'Apply from (blank = the start)': 'Appliquer à partir de (vide = le début)',
         'Apply until (blank = the end)': "Appliquer jusqu'à (vide = la fin)",
-        'Area to remove: x y width height in % (only for Remove a logo)': 'Zone à retirer : x y largeur hauteur en % (seulement pour retirer un logo)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Zone à retirer : x y largeur hauteur en % (seulement pour retirer un logo)',
         'Colour grading': 'Étalonnage des couleurs',
         'Colour to keep (for Keep one colour)': 'Couleur à garder (pour Garder une couleur)',
         'Fix-ups (banding, flicker, lens, haze...)': 'Réparations (banding, scintillement, objectif, brume...)',
@@ -2801,7 +2801,7 @@ TR = {
     "de": {
         'Apply from (blank = the start)': 'Anwenden ab (leer = Anfang)',
         'Apply until (blank = the end)': 'Anwenden bis (leer = Ende)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'Zu entfernender Bereich: x y Breite Höhe in % (nur für Logo entfernen)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Zu entfernender Bereich: x y Breite Höhe in % (nur für Logo entfernen)',
         'Colour grading': 'Farbkorrektur',
         'Colour to keep (for Keep one colour)': 'Zu behaltende Farbe (für Eine Farbe behalten)',
         'Fix-ups (banding, flicker, lens, haze...)': 'Reparaturen (Banding, Flackern, Objektiv, Dunst...)',
@@ -3110,7 +3110,7 @@ TR = {
     "pt": {
         'Apply from (blank = the start)': 'Aplicar a partir de (vazio = o início)',
         'Apply until (blank = the end)': 'Aplicar até (vazio = o fim)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'Área a remover: x y largura altura em % (só para remover logótipo)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Área a remover: x y largura altura em % (só para remover logótipo)',
         'Colour grading': 'Correção de cor',
         'Colour to keep (for Keep one colour)': 'Cor a manter (para Manter uma cor)',
         'Fix-ups (banding, flicker, lens, haze...)': 'Reparações (bandas, cintilação, lente, névoa...)',
@@ -3419,7 +3419,7 @@ TR = {
     "it": {
         'Apply from (blank = the start)': "Applica da (vuoto = l'inizio)",
         'Apply until (blank = the end)': 'Applica fino a (vuoto = la fine)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'Area da rimuovere: x y larghezza altezza in % (solo per rimuovere un logo)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Area da rimuovere: x y larghezza altezza in % (solo per rimuovere un logo)',
         'Colour grading': 'Correzione colore',
         'Colour to keep (for Keep one colour)': 'Colore da mantenere (per Mantieni un colore)',
         'Fix-ups (banding, flicker, lens, haze...)': 'Riparazioni (banding, sfarfallio, obiettivo, foschia...)',
@@ -3727,7 +3727,7 @@ TR = {
     "tr": {
         'Apply from (blank = the start)': 'Şuradan itibaren uygula (boş = başlangıç)',
         'Apply until (blank = the end)': 'Şuraya kadar uygula (boş = son)',
-        'Area to remove: x y width height in % (only for Remove a logo)': 'Kaldırılacak alan: x y genişlik yükseklik % olarak (yalnızca logo kaldırma için)',
+        'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Kaldırılacak alan: x y genişlik yükseklik % olarak (yalnızca logo kaldırma için)',
         'Colour grading': 'Renk derecelendirme',
         'Colour to keep (for Keep one colour)': 'Tutulacak renk (Tek rengi koru için)',
         'Fix-ups (banding, flicker, lens, haze...)': 'Onarımlar (bantlanma, titreme, lens, sis...)',
