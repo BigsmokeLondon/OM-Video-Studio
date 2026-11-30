@@ -1347,15 +1347,18 @@ def tl_graph(p, infos, canvas):
     W, H = canvas
     fps = int(p.get("fps") or 30)
     vtracks = [t for t in p["tracks"] if t["kind"] == "v" and not t.get("hide")]
-    atracks = [t for t in p["tracks"] if t["kind"] == "a" and not t.get("mute")]
+    atracks = [t for t in p["tracks"] if t["kind"] == "a" and not t.get("mute") and not t.get("hide")]
+    silent = {k for t in p["tracks"] if t["kind"] == "v" and t.get("mute") for c in t["clips"] for k in (c["id"], c.get("g"))}  # muted video track: its linked sound goes too
     vclips = [c for t in reversed(vtracks) for c in sorted(t["clips"], key=lambda c: c["pos"])]  # bottom track first
     if not vclips:
         raise ValueError("Add at least one video or picture clip to the timeline.")
     aclips = []
     for t in p["tracks"]:
-        if t.get("mute"):
+        if t.get("mute") or (t["kind"] == "a" and t.get("hide")):
             continue
         for c in t["clips"]:
+            if t["kind"] == "a" and (c["id"] in silent or c.get("g") in silent):
+                continue
             if t["kind"] == "a" or (t["kind"] == "v" and not t.get("hide") and not c.get("vm") and infos.get(c["src"], {}).get("has_a")):
                 if t["kind"] == "a" and not infos.get(c["src"], {}).get("has_a"):
                     continue
@@ -1367,8 +1370,9 @@ def tl_graph(p, infos, canvas):
             srcs.append(c["src"])
     idx = {s: i for i, s in enumerate(srcs)}
     args = []
+    stills = {c["src"] for c in vclips if c["media"] == "i"}
     for s in srcs:
-        if Path(s).suffix.lower() in IMAGE_EXT:
+        if s in stills:
             args += ["-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", s]
         else:
             args += ["-i", s]
@@ -1505,7 +1509,7 @@ def _tl_slot(p, kind, pos, dur, prefer=None):
 def tl_add(p, src, info, pos=None, track=None):
     """Put a file on the timeline. Returns the new clip(s). Video with sound also adds a linked audio clip."""
     ext = Path(src).suffix.lower()
-    media = "i" if ext in IMAGE_EXT else ("v" if info.get("has_v") else "a")
+    media = "i" if (ext in IMAGE_EXT and not (ext == ".gif" and float(info.get("dur") or 0) > 0.2)) else ("v" if info.get("has_v") else "a")
     sd = 0.0 if media == "i" else float(info.get("dur") or 0)
     dur = 5.0 if media == "i" else sd
     if dur <= 0:
@@ -5934,10 +5938,15 @@ def gui():
         win.minsize(900, 600)
         P = {"p": tl_new(), "sel": None, "t": 0.0, "pps": 40.0, "undo": [], "redo": [], "snap": True, "play": None, "drag": None,
              "px": {}, "peaks": {}, "thumbs": {}, "imgs": {}, "infos": {}, "pv": None, "pvkey": None, "path": None, "busy": False}
-        ROW = {"v": 56, "a": 44}
-        HEAD_W, RULER_H = 130, 26
+        ROW = {"v": 66, "a": 56}
+        HEAD_W, RULER_H = 168, 28
         C_BG, C_ROW, C_V, C_I, C_A, C_SEL, C_TXT = "#1b1b1b", "#242424", "#2f6fdb", "#1f8a8a", "#8e5bd0", BRAND_GOLD, "#ffffff"
-        top = ttk.Frame(win, padding=(8, 6))
+        try:
+            _st = ttk.Style(win)
+            _st.configure("TL.TButton", font=(UI_FONT, 11), padding=(14, 10))
+        except tk.TclError:
+            pass
+        top = ttk.Frame(win, padding=(8, 8))
         top.pack(fill="x")
         mid = ttk.Frame(win)
         mid.pack(fill="both", expand=True)
@@ -6162,13 +6171,14 @@ def gui():
                 cv.create_rectangle(0, ytop, x_of(end), ytop + h, fill=C_ROW, outline="")
                 head.create_rectangle(0, ytop, HEAD_W, ytop + h, fill=C_ROW, outline="")
                 head.create_text(8, ytop + 6, anchor="nw", text=tr["name"], fill=C_TXT, font=f_small)
-                tag = "M" if tr["kind"] == "a" else "H"
-                on = tr.get("mute") if tr["kind"] == "a" else tr.get("hide")
-                head.create_rectangle(8, ytop + h - 22, 30, ytop + h - 4, fill="#b3402e" if on else "#3a3a3a", outline="", tags=f"tg{i}")
-                head.create_text(19, ytop + h - 13, text=tag, fill=C_TXT, font=f_small, tags=f"tg{i}")
-                if not tr["clips"]:
-                    head.create_rectangle(HEAD_W - 28, ytop + h - 22, HEAD_W - 6, ytop + h - 4, fill="#3a3a3a", outline="", tags=f"rm{i}")
-                    head.create_text(HEAD_W - 17, ytop + h - 13, text="x", fill=C_TXT, font=f_small, tags=f"rm{i}")
+                for bi, (key, off, on_t) in enumerate((("hide", "Hide", "Unhide"), ("mute", "Mute", "Unmute"))):
+                    bx = 8 + bi * 74
+                    on = bool(tr.get(key))
+                    head.create_rectangle(bx, ytop + h - 26, bx + 68, ytop + h - 4, fill="#b3402e" if on else "#3a3a3a", outline="", tags=f"tg{i}")
+                    head.create_text(bx + 34, ytop + h - 15, text=on_t if on else off, fill=C_TXT, font=f_small, tags=f"tg{i}")
+                if not tr["clips"] and sum(1 for t_ in P["p"]["tracks"] if t_["kind"] == tr["kind"]) > 1:
+                    head.create_rectangle(HEAD_W - 26, ytop + 4, HEAD_W - 6, ytop + 22, fill="#3a3a3a", outline="", tags=f"rm{i}")
+                    head.create_text(HEAD_W - 16, ytop + 13, text="x", fill=C_TXT, font=f_small, tags=f"rm{i}")
                 for c in tr["clips"]:
                     xa, xb = x_of(c["pos"]), x_of(c["pos"] + c["dur"])
                     if xb < x0v - 5 or xa > x1v + 5:
@@ -6332,14 +6342,15 @@ def gui():
 
         def h_press(e):
             for i, ytop, h in rows()[0]:
-                if ytop <= e.y < ytop + h and h - 22 <= e.y - ytop <= h - 4:
+                if ytop <= e.y < ytop + h:
                     tr = P["p"]["tracks"][i]
-                    if 8 <= e.x <= 30:
+                    rel = e.y - ytop
+                    if h - 26 <= rel <= h - 4 and 8 <= e.x <= 150:
                         snapshot()
-                        key = "mute" if tr["kind"] == "a" else "hide"
+                        key = "hide" if e.x < 78 else "mute"
                         tr[key] = not tr.get(key)
                         changed()
-                    elif e.x >= HEAD_W - 28 and not tr["clips"] and sum(1 for t_ in P["p"]["tracks"] if t_["kind"] == tr["kind"]) > 1:
+                    elif rel <= 24 and e.x >= HEAD_W - 28 and not tr["clips"] and sum(1 for t_ in P["p"]["tracks"] if t_["kind"] == tr["kind"]) > 1:
                         snapshot()
                         P["p"]["tracks"].pop(i)
                         changed()
@@ -6489,8 +6500,11 @@ def gui():
                 try:
                     r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
                     ok = r.returncode == 0 and os.path.exists(out)
-                except (subprocess.SubprocessError, OSError):
+                    if not ok:
+                        write_log("timeline sample failed: " + (r.stderr or "")[-1500:])
+                except (subprocess.SubprocessError, OSError) as e:
                     ok = False
+                    write_log(f"timeline sample failed: {e!r}")
 
                 def done():
                     if not ok:
@@ -6527,30 +6541,30 @@ def gui():
 
         # ---- the toolbar
         canvas_var = tk.StringVar(value=TL_CANVAS[0])
-        ttk.Button(top, text="Add clips...", command=add_files).pack(side="left")
-        ttk.Button(top, text="+ Video track", command=lambda: add_track("v")).pack(side="left", padx=(6, 0))
-        ttk.Button(top, text="+ Audio track", command=lambda: add_track("a")).pack(side="left", padx=(6, 12))
-        ttk.Button(top, text="Split (S)", command=split).pack(side="left")
-        ttk.Button(top, text="Delete", command=delete).pack(side="left", padx=(6, 0))
-        ttk.Button(top, text="Undo", command=undo).pack(side="left", padx=(12, 0))
-        ttk.Button(top, text="Redo", command=redo).pack(side="left", padx=(6, 12))
+        ttk.Button(top, style="TL.TButton", text="Add clips...", command=add_files).pack(side="left")
+        ttk.Button(top, style="TL.TButton", text="+ Video track", command=lambda: add_track("v")).pack(side="left", padx=(6, 0))
+        ttk.Button(top, style="TL.TButton", text="+ Audio track", command=lambda: add_track("a")).pack(side="left", padx=(6, 12))
+        ttk.Button(top, style="TL.TButton", text="Split (S)", command=split).pack(side="left")
+        ttk.Button(top, style="TL.TButton", text="Delete", command=delete).pack(side="left", padx=(6, 0))
+        ttk.Button(top, style="TL.TButton", text="Undo", command=undo).pack(side="left", padx=(12, 0))
+        ttk.Button(top, style="TL.TButton", text="Redo", command=redo).pack(side="left", padx=(6, 12))
         snap_v = tk.BooleanVar(value=True)
         ttk.Checkbutton(top, text="Snap", variable=snap_v, command=lambda: P.update(snap=snap_v.get())).pack(side="left", padx=(0, 12))
         ttk.Label(top, text="Picture:", style="Muted.TLabel").pack(side="left")
         cb_ = ttk.Combobox(top, textvariable=canvas_var, values=TL_CANVAS, state="readonly", width=22)
         cb_.pack(side="left", padx=(4, 0))
         cb_.bind("<<ComboboxSelected>>", lambda e: (P.update(pvkey=None), show_preview()))
-        ttk.Button(top, text="Export", command=export).pack(side="right")
-        ttk.Button(top, text="Open...", command=open_project).pack(side="right", padx=(0, 6))
-        ttk.Button(top, text="Save...", command=save_project).pack(side="right", padx=(0, 6))
-        play_btn = ttk.Button(bar, text="▶  Play", command=toggle_play, width=10)
+        ttk.Button(top, style="TL.TButton", text="Export", command=export).pack(side="right")
+        ttk.Button(top, style="TL.TButton", text="Open...", command=open_project).pack(side="right", padx=(0, 6))
+        ttk.Button(top, style="TL.TButton", text="Save...", command=save_project).pack(side="right", padx=(0, 6))
+        play_btn = ttk.Button(bar, style="TL.TButton", text="▶  Play", command=toggle_play, width=9)
         play_btn.pack(side="left")
-        ttk.Button(bar, text="Play with sound (10 s)", command=play_sound).pack(side="left", padx=(6, 12))
+        ttk.Button(bar, style="TL.TButton", text="Play with sound (10 s)", command=play_sound).pack(side="left", padx=(6, 12))
         tcur = ttk.Label(bar, text="0:00.0 / 0:00.0", style="Muted.TLabel", width=18)
         tcur.pack(side="left")
-        ttk.Button(bar, text="Zoom +", command=lambda: zoom(1.4)).pack(side="right")
-        ttk.Button(bar, text="Zoom -", command=lambda: zoom(1 / 1.4)).pack(side="right", padx=(0, 6))
-        ttk.Button(bar, text="Fit", command=zoom_fit).pack(side="right", padx=(0, 6))
+        ttk.Button(bar, style="TL.TButton", text="Zoom +", command=lambda: zoom(1.4)).pack(side="right")
+        ttk.Button(bar, style="TL.TButton", text="Zoom -", command=lambda: zoom(1 / 1.4)).pack(side="right", padx=(0, 6))
+        ttk.Button(bar, style="TL.TButton", text="Fit", command=zoom_fit).pack(side="right", padx=(0, 6))
 
         # ---- the properties of the selected clip
         pv = {k: tk.StringVar() for k in ("pos", "dur", "vol", "fi", "fo", "x", "y", "sc")}
