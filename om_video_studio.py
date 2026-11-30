@@ -6778,6 +6778,21 @@ def gui():
         win.bind("<Control-Z>", redo)
         changed()
         win.after(200, show_preview)
+        # Start with the file(s) chosen in the main window; if none were chosen, ask for them now.
+        first = current_multi() or ([path_var.get()] if path_var.get() and os.path.isfile(path_var.get()) else [])
+        first = [f for f in first if os.path.isfile(f) and Path(f).suffix.lower() in (VIDEO_EXT | AUDIO_EXT | IMAGE_EXT)]
+        if first:
+            pool_add(first)
+            snapshot()
+            for f in first:
+                try:
+                    tl_add(P["p"], f, info(f))
+                except ValueError as e:
+                    messagebox.showwarning(APP, str(e), parent=win)
+            changed()
+            zoom_fit()
+        else:
+            win.after(300, add_files)
 
     def open_dialog(spec):
         if spec["id"] == "timeline":
