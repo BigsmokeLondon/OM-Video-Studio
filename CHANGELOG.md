@@ -2,6 +2,10 @@
 
 All notable changes to O.M. Video Studio. Newest first. Downloads for every version are on the [releases page](https://github.com/BigsmokeLondon/OM-Video-Studio/releases).
 
+## Unreleased (Timeline, Phase 1)
+
+- New tool **Timeline** (Combine): a multi-track video and audio editor. Several video and audio tracks, film strips and waveforms, drag to move, drag the ends to trim, split at the red line (S), snap, undo/redo, save/open projects (.omtl). Per clip: volume, own-sound on/off, fade in/out, position and size (picture-in-picture). Preview follows the red line; Play, or Play with sound (10 s); Export mixes everything with one ffmpeg run.
+
 ## 1.23.0 - 2026-11-28
 
 **Blur is now a full tool.** Seven kinds of blur (Box, Smooth, Pixelate, Frosted glass, Motion left-right, Motion up-down, Black out), with soft edges. Blur the whole picture as before, or draw rectangles, circles or freehand shapes on the video and blur just those, or everything outside them. A film strip along the bottom sets where each shape starts and ends, and Play preview shows the result in a pop-out window. The old Blur settings give the same result as before. **Four new tools in Effects & Colour, with 45 effects:** Looks (VHS, old film, glitch, film grain, CRT scan lines, camera shake, teal and orange, vintage, neon, noir, strobe, dreamy glow), Colour grading (warmth, tint, vibrance, exposure, shadows, highlights, curves, hue, keep one colour, auto white balance and levels), Stylise (cartoon, sketch, emboss, posterize, painting, edge glow, RGB split, mirror, threshold, thermal) and Fix-ups (banding, flicker, lens distortion, dark video, colour cast, haze, soft skin, and a logo remover where you draw several boxes, each for its own seconds). Every effect has Before and After pictures and a film strip to choose where it applies. 77 tools in total.

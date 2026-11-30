@@ -18,6 +18,9 @@ LANGS = {'en': 'English',
 
 TR = {
     "ur": {
+        'Project': 'پروجیکٹ',
+        'Picture size': 'تصویر کا سائز',
+        'Timeline (multi-track video and audio editor)': 'ٹائم لائن (ملٹی ٹریک ویڈیو اور آڈیو ایڈیٹر)',
         'Apply from (blank = the start)': 'یہاں سے لاگو کریں (خالی = شروع)',
         'Apply until (blank = the end)': 'یہاں تک لاگو کریں (خالی = آخر)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'ہٹانے کا علاقہ: x y چوڑائی اونچائی فیصد میں (صرف لوگو ہٹانے کے لیے)',
@@ -327,6 +330,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'براہ کرم پہلے ان پٹ فائل یا فولڈر منتخب کریں۔\n\nفائلیں براؤز کریں...، بیچ فولڈر...، استعمال کریں یا فائل کو اس ونڈو پر گھسیٹیں۔',
     },
     "bn": {
+        'Project': 'প্রজেক্ট',
+        'Picture size': 'ছবির আকার',
+        'Timeline (multi-track video and audio editor)': 'টাইমলাইন (মাল্টি-ট্র্যাক ভিডিও ও অডিও এডিটর)',
         'Apply from (blank = the start)': 'এখান থেকে প্রয়োগ করুন (খালি = শুরু)',
         'Apply until (blank = the end)': 'এই পর্যন্ত প্রয়োগ করুন (খালি = শেষ)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'সরানোর এলাকা: x y প্রস্থ উচ্চতা, শতাংশে (শুধু লোগো সরাতে)',
@@ -636,6 +642,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'অনুগ্রহ করে আগে একটি ইনপুট ফাইল বা ফোল্ডার বেছে নিন।\n\nফাইল ব্রাউজ করুন..., ব্যাচ ফোল্ডার... ব্যবহার করুন, অথবা এই উইন্ডোতে ফাইল টেনে আনুন।',
     },
     "ne": {
+        'Project': 'परियोजना',
+        'Picture size': 'तस्बिरको आकार',
+        'Timeline (multi-track video and audio editor)': 'टाइमलाइन (बहु-ट्र्याक भिडियो र अडियो सम्पादक)',
         'Apply from (blank = the start)': 'यहाँबाट लागू गर्नुहोस् (खाली = सुरु)',
         'Apply until (blank = the end)': 'यहाँसम्म लागू गर्नुहोस् (खाली = अन्त्य)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'हटाउने क्षेत्र: x y चौडाइ उचाइ प्रतिशतमा (लोगो हटाउन मात्र)',
@@ -945,6 +954,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'कृपया पहिले इनपुट फाइल वा फोल्डर छान्नुहोस्।\n\nफाइल ब्राउज गर्नुहोस्..., ब्याच फोल्डर... प्रयोग गर्नुहोस्, वा फाइल यो विन्डोमा तान्नुहोस्।',
     },
     "ar": {
+        'Project': 'المشروع',
+        'Picture size': 'حجم الصورة',
+        'Timeline (multi-track video and audio editor)': 'الخط الزمني (محرر متعدد المسارات للفيديو والصوت)',
         'Apply from (blank = the start)': 'طبّق من (فارغ = البداية)',
         'Apply until (blank = the end)': 'طبّق حتى (فارغ = النهاية)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'منطقة الإزالة: x y العرض الارتفاع بالنسبة المئوية (لإزالة الشعار فقط)',
@@ -1254,6 +1266,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'يُرجى اختيار ملف أو مجلد الإدخال أولاً.\n\nاستخدم تصفّح الملفات...، أو مجلد الدفعة...، أو اسحب ملفاً إلى هذه النافذة.',
     },
     "ru": {
+        'Project': 'Проект',
+        'Picture size': 'Размер изображения',
+        'Timeline (multi-track video and audio editor)': 'Таймлайн (многодорожечный редактор видео и звука)',
         'Apply from (blank = the start)': 'Применить с (пусто = с начала)',
         'Apply until (blank = the end)': 'Применить до (пусто = до конца)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Область удаления: x y ширина высота в % (только для удаления логотипа)',
@@ -1563,6 +1578,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'Сначала выберите входной файл или папку.\n\nИспользуйте «Выбрать файлы...», «Папка для пакета...» или перетащите файл в это окно.',
     },
     "hi": {
+        'Project': 'प्रोजेक्ट',
+        'Picture size': 'चित्र का आकार',
+        'Timeline (multi-track video and audio editor)': 'टाइमलाइन (मल्टी-ट्रैक वीडियो और ऑडियो एडिटर)',
         'Apply from (blank = the start)': 'यहाँ से लागू करें (खाली = शुरू)',
         'Apply until (blank = the end)': 'यहाँ तक लागू करें (खाली = अंत)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'हटाने का क्षेत्र: x y चौड़ाई ऊँचाई प्रतिशत में (केवल लोगो हटाने के लिए)',
@@ -1872,6 +1890,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'कृपया पहले इनपुट फ़ाइल या फ़ोल्डर चुनें।\n\nफ़ाइलें ब्राउज़ करें..., बैच फ़ोल्डर... का उपयोग करें, या फ़ाइल को इस विंडो पर खींचकर छोड़ें।',
     },
     "pa": {
+        'Project': 'ਪ੍ਰੋਜੈਕਟ',
+        'Picture size': 'ਤਸਵੀਰ ਦਾ ਆਕਾਰ',
+        'Timeline (multi-track video and audio editor)': 'ਟਾਈਮਲਾਈਨ (ਮਲਟੀ-ਟ੍ਰੈਕ ਵੀਡੀਓ ਅਤੇ ਆਡੀਓ ਐਡੀਟਰ)',
         'Apply from (blank = the start)': 'ਇੱਥੋਂ ਲਾਗੂ ਕਰੋ (ਖਾਲੀ = ਸ਼ੁਰੂ)',
         'Apply until (blank = the end)': 'ਇੱਥੋਂ ਤੱਕ ਲਾਗੂ ਕਰੋ (ਖਾਲੀ = ਅੰਤ)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'ਹਟਾਉਣ ਦਾ ਖੇਤਰ: x y ਚੌੜਾਈ ਉਚਾਈ ਫੀਸਦੀ ਵਿੱਚ (ਸਿਰਫ਼ ਲੋਗੋ ਹਟਾਉਣ ਲਈ)',
@@ -2181,6 +2202,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'ਕਿਰਪਾ ਕਰਕੇ ਪਹਿਲਾਂ ਇਨਪੁੱਟ ਫ਼ਾਈਲ ਜਾਂ ਫ਼ੋਲਡਰ ਚੁਣੋ।\n\nਫ਼ਾਈਲਾਂ ਬ੍ਰਾਊਜ਼ ਕਰੋ..., ਬੈਚ ਫ਼ੋਲਡਰ... ਵਰਤੋ, ਜਾਂ ਫ਼ਾਈਲ ਨੂੰ ਇਸ ਵਿੰਡੋ ਉੱਤੇ ਖਿੱਚ ਕੇ ਛੱਡੋ।',
     },
     "es": {
+        'Project': 'Proyecto',
+        'Picture size': 'Tamaño de imagen',
+        'Timeline (multi-track video and audio editor)': 'Línea de tiempo (editor multipista de vídeo y audio)',
         'Apply from (blank = the start)': 'Aplicar desde (vacío = el principio)',
         'Apply until (blank = the end)': 'Aplicar hasta (vacío = el final)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Zona a quitar: x y ancho alto en % (solo para quitar un logo)',
@@ -2490,6 +2514,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'Primero selecciona un archivo o una carpeta de entrada.\n\nUsa Examinar archivos..., Carpeta por lotes... o arrastra un archivo a esta ventana.',
     },
     "fr": {
+        'Project': 'Projet',
+        'Picture size': 'Taille de l\'image',
+        'Timeline (multi-track video and audio editor)': 'Montage multipiste (vidéo et audio)',
         'Apply from (blank = the start)': 'Appliquer à partir de (vide = le début)',
         'Apply until (blank = the end)': "Appliquer jusqu'à (vide = la fin)",
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Zone à retirer : x y largeur hauteur en % (seulement pour retirer un logo)',
@@ -2799,6 +2826,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': "Veuillez d'abord choisir un fichier ou un dossier d'entrée.\n\nUtilisez Parcourir les fichiers..., Dossier en lot... ou faites glisser un fichier sur cette fenêtre.",
     },
     "de": {
+        'Project': 'Projekt',
+        'Picture size': 'Bildgröße',
+        'Timeline (multi-track video and audio editor)': 'Timeline (Mehrspur-Editor für Video und Audio)',
         'Apply from (blank = the start)': 'Anwenden ab (leer = Anfang)',
         'Apply until (blank = the end)': 'Anwenden bis (leer = Ende)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Zu entfernender Bereich: x y Breite Höhe in % (nur für Logo entfernen)',
@@ -3108,6 +3138,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'Bitte wähle zuerst eine Eingabedatei oder einen Ordner aus.\n\nNutze Dateien durchsuchen..., Stapelordner... oder ziehe eine Datei auf dieses Fenster.',
     },
     "pt": {
+        'Project': 'Projeto',
+        'Picture size': 'Tamanho da imagem',
+        'Timeline (multi-track video and audio editor)': 'Linha do tempo (editor multipista de vídeo e áudio)',
         'Apply from (blank = the start)': 'Aplicar a partir de (vazio = o início)',
         'Apply until (blank = the end)': 'Aplicar até (vazio = o fim)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Área a remover: x y largura altura em % (só para remover logótipo)',
@@ -3417,6 +3450,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'Selecione primeiro um ficheiro ou uma pasta de entrada.\n\nUse Procurar ficheiros..., Pasta em lote... ou arraste um ficheiro para esta janela.',
     },
     "it": {
+        'Project': 'Progetto',
+        'Picture size': 'Dimensione immagine',
+        'Timeline (multi-track video and audio editor)': 'Timeline (editor multitraccia video e audio)',
         'Apply from (blank = the start)': "Applica da (vuoto = l'inizio)",
         'Apply until (blank = the end)': 'Applica fino a (vuoto = la fine)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Area da rimuovere: x y larghezza altezza in % (solo per rimuovere un logo)',
@@ -3725,6 +3761,9 @@ TR = {
         'Please select an input file or folder first.\n\nUse Browse files..., Batch folder..., or drag a file onto this window.': 'Seleziona prima un file o una cartella di ingresso.\n\nUsa Sfoglia file..., Cartella batch... oppure trascina un file in questa finestra.',
     },
     "tr": {
+        'Project': 'Proje',
+        'Picture size': 'Görüntü boyutu',
+        'Timeline (multi-track video and audio editor)': 'Zaman çizelgesi (çok kanallı video ve ses editörü)',
         'Apply from (blank = the start)': 'Şuradan itibaren uygula (boş = başlangıç)',
         'Apply until (blank = the end)': 'Şuraya kadar uygula (boş = son)',
         'Areas to remove: x y width height in %, @ from-to seconds, ; between boxes (only for Remove a logo)': 'Kaldırılacak alan: x y genişlik yükseklik % olarak (yalnızca logo kaldırma için)',

@@ -4442,6 +4442,7 @@ TOOL_DOCS = {
     "watermark": "Put your logo on a video. Choose the logo picture (PNG with transparency works best), where it goes, how wide it is as a percentage of the video, its opacity and the margin.",
     "pip": "Show a small video in the corner of a bigger one (picture-in-picture). Choose the small video, its corner, its size as a percentage of the main video and the margin.",
     "grid": "Put several videos on screen at once: side by side, stacked, or in a 2-column grid. Add the clips in the dialog; the sound comes from the first video.",
+    "timeline": "A multi-track editor: add video, photos and audio to tracks, drag clips to move them, drag their ends to trim, press S to split at the red line. Each clip has its own volume, fades, position and size, so you can layer a small picture over a big one. Preview follows the red line; Export mixes everything into one video.",
     "crossfade": "Join clips with a transition between them. Choose the transition length and a style such as fade, dissolve, fade to black, wipe, slide or circle open. Each clip must be longer than the transition.",
     "slideshow": "Turn photos into a video with an optional slow zoom (Ken Burns) effect. Add photos or a folder, choose seconds per photo, effect, video size, crossfade length and optional music.",
     # ---- Text & Subtitles
@@ -10833,6 +10834,19 @@ def selftest():
         raw = default_opts(spec)
         if spec["id"] == "zoompan":  # needs markers to do anything
             raw["keys"] = "Z 0 1; Z 1 2 slow end; P 0 50 50; P 1 30 40 steady"
+        if spec["id"] == "timeline":  # needs a project: two clips on two video tracks (one small, faded), a picture, and a quiet music track
+            tp = tl_new()
+            tl_add(tp, str(clip), probe(str(clip)))
+            tl_add_track(tp, "v")
+            tl_add(tp, str(pic), probe(str(pic)), pos=1.0, track=tp["tracks"][0])
+            tl_add(tp, str(music), probe(str(music)), pos=0.5)
+            for tr_ in tp["tracks"]:
+                for c_ in tr_["clips"]:
+                    if c_["media"] == "i":
+                        c_.update(sc=30, x=30, y=-30, fi=0.3, fo=0.3, dur=2.0)
+                    if c_["media"] == "a" and not c_.get("g"):
+                        c_.update(vol=60, fi=0.2, fo=0.2)
+            raw["project"] = json.dumps(tp)
         if spec["id"] == "blur":  # the default (whole picture, box) is the plain ffmpeg path; test the shapes path with times too
             raw["kind"], raw["shapes"] = "Frosted glass", "R 10 10 40 40 @ 0.5-1.5; E 50 40 30 40; P 5,60 40,60 20,95 @ 1-"
         assets = {"audio": music, "image": pic, "sub": srt, "lut": cube, "video": clip, "any": music}
