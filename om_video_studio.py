@@ -1437,6 +1437,195 @@ def tl_graph(p, infos, canvas):
     return args, ";".join(fc), total, bool(aclips)
 
 
+# --- Timeline editing rules (no window code, so they can be tested). Clips on one track never overlap; a video added with sound gets its
+# sound as a linked audio clip (same "g"), and linked clips move, trim, split and delete together.
+def tl_find(p, cid):
+    for ti, t in enumerate(p["tracks"]):
+        for c in t["clips"]:
+            if c["id"] == cid:
+                return ti, c
+    return None, None
+
+
+def tl_group(p, cid):
+    ti, c = tl_find(p, cid)
+    if c is None:
+        return []
+    if not c.get("g"):
+        return [c]
+    return [x for t in p["tracks"] for x in t["clips"] if x.get("g") == c["g"]]
+
+
+def tl_id(p):
+    n = p["next"]
+    p["next"] = n + 1
+    return n
+
+
+def tl_free(track, pos, dur, ignore=()):
+    """True if [pos, pos+dur) is empty on this track (clips whose id is in ignore don't count)."""
+    for c in track["clips"]:
+        if c["id"] in ignore:
+            continue
+        if pos < c["pos"] + c["dur"] - 1e-6 and pos + dur > c["pos"] + 1e-6:
+            return False
+    return True
+
+
+def tl_track_end(track):
+    return max([c["pos"] + c["dur"] for c in track["clips"]] or [0.0])
+
+
+def tl_add_track(p, kind, at=None):
+    n = sum(1 for t in p["tracks"] if t["kind"] == kind) + 1
+    t = {"kind": kind, "name": ("Video " if kind == "v" else "Audio ") + str(n), "hide": False, "mute": False, "clips": []}
+    if at is None:
+        if kind == "v":  # a new video track goes on top; a new audio track goes at the bottom
+            at = 0
+        else:
+            at = len(p["tracks"])
+    p["tracks"].insert(at, t)
+    return t
+
+
+def _tl_slot(p, kind, pos, dur, prefer=None):
+    """A track of this kind with room at pos (makes a new one if none has)."""
+    cands = [t for t in p["tracks"] if t["kind"] == kind]
+    if kind == "v":
+        cands = cands[::-1]  # the bottom video track first
+    if prefer is not None and prefer in cands:
+        cands.remove(prefer)
+        cands.insert(0, prefer)
+    for t in cands:
+        if tl_free(t, pos, dur):
+            return t
+    return tl_add_track(p, kind)
+
+
+def tl_add(p, src, info, pos=None, track=None):
+    """Put a file on the timeline. Returns the new clip(s). Video with sound also adds a linked audio clip."""
+    ext = Path(src).suffix.lower()
+    media = "i" if ext in IMAGE_EXT else ("v" if info.get("has_v") else "a")
+    sd = 0.0 if media == "i" else float(info.get("dur") or 0)
+    dur = 5.0 if media == "i" else sd
+    if dur <= 0:
+        raise ValueError(f"{Path(src).name} has no length (is it a valid media file?)")
+
+    def mk(media_):
+        return {"id": tl_id(p), "g": 0, "src": src, "media": media_, "in": 0.0, "dur": dur, "sd": sd, "pos": 0.0, "vol": 100, "vm": False,
+                "fi": 0.0, "fo": 0.0, "x": 0.0, "y": 0.0, "sc": 100}
+    kind = "a" if media == "a" else "v"
+    tr = track if (track is not None and track["kind"] == kind) else next((t for t in reversed(p["tracks"]) if t["kind"] == kind), None) or tl_add_track(p, kind)
+    if pos is None:
+        pos = tl_track_end(tr)
+    pos = max(0.0, pos)
+    tr = _tl_slot(p, kind, pos, dur, tr)
+    c = mk(media)
+    c["pos"] = pos
+    tr["clips"].append(c)
+    out = [c]
+    if media == "v" and info.get("has_a"):
+        a = mk("a")
+        a["pos"], a["g"], c["g"], c["vm"] = pos, c["id"], c["id"], True
+        _tl_slot(p, "a", pos, dur)["clips"].append(a)
+        out.append(a)
+    return out
+
+
+def tl_snap(p, t, ignore, thresh, playhead=None):
+    best, bd = t, thresh
+    pts = [0.0] + ([playhead] if playhead is not None else [])
+    for tr in p["tracks"]:
+        for c in tr["clips"]:
+            if c["id"] not in ignore:
+                pts += [c["pos"], c["pos"] + c["dur"]]
+    for q in pts:
+        if abs(q - t) < bd:
+            best, bd = q, abs(q - t)
+    return best
+
+
+def tl_move(p, cid, newpos, newtrack=None):
+    """Move a clip (and its linked partners) to newpos (seconds); newtrack = index of another track of the same kind for this clip.
+    Returns True if it fitted (nothing changes otherwise)."""
+    grp = tl_group(p, cid)
+    ti, c = tl_find(p, cid)
+    if c is None:
+        return False
+    d = newpos - c["pos"]
+    d = max(d, -min(x["pos"] for x in grp))
+    ids = {x["id"] for x in grp}
+    plan = []
+    for x in grp:
+        xt, _ = tl_find(p, x["id"])
+        dest = p["tracks"][newtrack] if (x is c and newtrack is not None and p["tracks"][newtrack]["kind"] == p["tracks"][xt]["kind"]) else p["tracks"][xt]
+        if not tl_free(dest, x["pos"] + d, x["dur"], ids):
+            return False
+        plan.append((x, xt, dest))
+    for x, xt, dest in plan:
+        x["pos"] += d
+        if dest is not p["tracks"][xt]:
+            p["tracks"][xt]["clips"].remove(x)
+            dest["clips"].append(x)
+    return True
+
+
+def tl_trim(p, cid, side, t):
+    """Drag the left ('l') or right ('r') end of a clip to timeline time t (linked partners follow). Returns True if applied."""
+    grp = tl_group(p, cid)
+    ti, c = tl_find(p, cid)
+    if c is None:
+        return False
+    ids = {x["id"] for x in grp}
+    if side == "l":
+        d = min(max(t - c["pos"], -min(x["in"] for x in grp), -min(x["pos"] for x in grp)), c["dur"] - 0.1)
+    else:
+        room = [x["sd"] - (x["in"] + x["dur"]) for x in grp if x.get("sd")]
+        d = max(min(t - (c["pos"] + c["dur"]), min(room) if room else 1e9), 0.1 - c["dur"])
+    plan = []
+    for x in grp:
+        xt, _ = tl_find(p, x["id"])
+        npos, ndur, nin = (x["pos"] + d, x["dur"] - d, x["in"] + d) if side == "l" else (x["pos"], x["dur"] + d, x["in"])
+        if not tl_free(p["tracks"][xt], npos, ndur, ids):
+            return False
+        plan.append((x, npos, ndur, nin))
+    for x, npos, ndur, nin in plan:
+        x["pos"], x["dur"], x["in"] = npos, ndur, nin
+    return True
+
+
+def tl_split(p, t, only=None):
+    """Cut at time t: the clips under t (or just the group of clip id 'only'). Returns how many clips were cut."""
+    todo = []
+    for tr in p["tracks"]:
+        for c in tr["clips"]:
+            if c["pos"] + 0.05 < t < c["pos"] + c["dur"] - 0.05:
+                todo.append((tr, c))
+    if only is not None:
+        ids = {x["id"] for x in tl_group(p, only)}
+        todo = [(tr, c) for tr, c in todo if c["id"] in ids]
+    newg = {}
+    for tr, c in todo:
+        r = dict(c)
+        r["id"] = tl_id(p)
+        r["in"] = c["in"] + (t - c["pos"])
+        r["pos"], r["dur"] = t, c["pos"] + c["dur"] - t
+        r["fi"], c["fo"] = 0.0, 0.0
+        c["dur"] = t - c["pos"]
+        if c.get("g"):
+            newg.setdefault(c["g"], r["id"])
+            r["g"] = newg[c["g"]]
+        tr["clips"].append(r)
+    return len(todo)
+
+
+def tl_delete(p, cid):
+    for x in tl_group(p, cid):
+        for tr in p["tracks"]:
+            if x in tr["clips"]:
+                tr["clips"].remove(x)
+
+
 @op("Combine", "timeline", "Timeline (multi-track video and audio editor)",
     [O("project", "Project", "text", ""), O("canvas", "Picture size", "choice", TL_CANVAS[0], TL_CANVAS)],
     tip="Lay clips on video and audio tracks, trim, split, fade and mix them, then export one video.")
@@ -5727,7 +5916,736 @@ def gui():
     #  the buttons: Copy ffmpeg command / Add to queue / Run. `collect()` reads the
     #  widgets back into a raw dict; `go(mode)` validates, then runs, queues or
     #  copies. Last-used values are remembered per operation.
+    # ------------------------------------------------------------------ Timeline editor (multi-track video and audio)
+    def open_timeline(spec):
+        import copy
+        if state.get("tl_win") is not None:
+            try:
+                state["tl_win"].deiconify()
+                state["tl_win"].lift()
+                return
+            except tk.TclError:
+                state["tl_win"] = None
+        win = tk.Toplevel(root)
+        state["tl_win"] = win
+        win.title("Timeline - multi-track video and audio")
+        win.geometry("1240x820")
+        win.minsize(900, 600)
+        P = {"p": tl_new(), "sel": None, "t": 0.0, "pps": 40.0, "undo": [], "redo": [], "snap": True, "play": None, "drag": None,
+             "px": {}, "peaks": {}, "thumbs": {}, "imgs": {}, "infos": {}, "pv": None, "pvkey": None, "path": None, "busy": False}
+        ROW = {"v": 56, "a": 44}
+        HEAD_W, RULER_H = 130, 26
+        C_BG, C_ROW, C_V, C_I, C_A, C_SEL, C_TXT = "#1b1b1b", "#242424", "#2f6fdb", "#1f8a8a", "#8e5bd0", BRAND_GOLD, "#ffffff"
+        top = ttk.Frame(win, padding=(8, 6))
+        top.pack(fill="x")
+        mid = ttk.Frame(win)
+        mid.pack(fill="both", expand=True)
+        mid.columnconfigure(0, weight=1)
+        mid.rowconfigure(0, weight=1)
+        stage = tk.Frame(mid, bg="#101010")
+        stage.grid(row=0, column=0, sticky="nsew", padx=(8, 4), pady=4)
+        pic = tk.Label(stage, bg="#101010", bd=0)
+        pic.pack(expand=True)
+        props = ttk.LabelFrame(mid, text="Selected clip", padding=8, width=250)
+        props.grid(row=0, column=1, sticky="ns", padx=(4, 8), pady=4)
+        props.grid_propagate(False)
+        bar = ttk.Frame(win, padding=(8, 0))
+        bar.pack(fill="x")
+        tl_frame = ttk.Frame(win)
+        tl_frame.pack(fill="x", padx=8, pady=(2, 8))
+        head = tk.Canvas(tl_frame, width=HEAD_W, height=200, bg=C_BG, highlightthickness=0)
+        head.grid(row=0, column=0, sticky="ns")
+        cv = tk.Canvas(tl_frame, height=200, bg=C_BG, highlightthickness=0, cursor="arrow")
+        cv.grid(row=0, column=1, sticky="ew")
+        hs = ttk.Scrollbar(tl_frame, orient="horizontal", command=cv.xview)
+        hs.grid(row=1, column=1, sticky="ew")
+        cv.configure(xscrollcommand=hs.set)
+        tl_frame.columnconfigure(1, weight=1)
+        status = ttk.Label(win, text="Add clips with the buttons above, drag them to move, drag their ends to trim, press S to split.", style="Muted.TLabel")
+        status.pack(fill="x", padx=10, pady=(0, 6))
+
+        # ---- helpers
+        def info(src):
+            if src not in P["infos"]:
+                P["infos"][src] = probe(src)
+            return P["infos"][src]
+
+        def dur_all():
+            return tl_end(P["p"])
+
+        def x_of(t):
+            return t * P["pps"]
+
+        def t_of(x):
+            return max(0.0, x / P["pps"])
+
+        def clock(t):
+            return f"{int(t // 60)}:{t % 60:04.1f}"
+
+        def snapshot():
+            P["undo"].append(json.dumps(P["p"]))
+            del P["undo"][:-60]
+            P["redo"].clear()
+
+        def restore(text):
+            P["p"] = json.loads(text)
+            if P["sel"] is not None and tl_find(P["p"], P["sel"])[1] is None:
+                P["sel"] = None
+            changed()
+
+        def undo(*_):
+            if P["undo"]:
+                P["redo"].append(json.dumps(P["p"]))
+                restore(P["undo"].pop())
+
+        def redo(*_):
+            if P["redo"]:
+                P["undo"].append(json.dumps(P["p"]))
+                restore(P["redo"].pop())
+
+        def sel_clip():
+            return tl_find(P["p"], P["sel"])[1] if P["sel"] is not None else None
+
+        def first_video_info():
+            for t in P["p"]["tracks"]:
+                for c in t["clips"]:
+                    if c["media"] in ("v", "i"):
+                        return info(c["src"])
+            return None
+
+        def canvas_wh():
+            P["p"]["canvas"] = canvas_var.get()
+            return tl_canvas(P["p"], first_video_info())
+
+        # ---- background copies for preview, thumbnails and waveforms
+        def need_proxy(c):
+            if c["media"] == "v" and c["src"] not in P["px"]:
+                px = ZPProxy(c["src"])
+                px.start()
+                P["px"][c["src"]] = px
+                win.after(900, tick_build)
+            if c["media"] != "i" and c["src"] not in P["peaks"] and info(c["src"]).get("has_a"):
+                P["peaks"][c["src"]] = None
+
+                def work(src=c["src"]):
+                    try:
+                        import numpy as np
+                        r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", src, "-vn", "-ac", "1", "-ar", "2000", "-f", "f32le", "-"],
+                                           capture_output=True, creationflags=NO_WINDOW)
+                        a = np.abs(np.frombuffer(r.stdout, np.float32))
+                        n = len(a) // 100  # 20 values per second
+                        P["peaks"][src] = a[:n * 100].reshape(n, 100).max(axis=1) if n else a[:0]
+                    except Exception as e:  # noqa: BLE001
+                        write_log(f"timeline waveform failed: {e!r}")
+                        P["peaks"][src] = []
+                    q.put(("call", lambda: redraw()))
+                threading.Thread(target=work, daemon=True).start()
+
+        def tick_build():
+            if not win.winfo_exists():
+                return
+            busy = [px for px in P["px"].values() if not px.done and not px.failed]
+            if busy:
+                P["thumbs"].clear()
+            P["pvkey"] = None
+            redraw()
+            show_preview()
+            if busy:
+                win.after(900, tick_build)
+
+        def src_frame(src, st):
+            c_px = P["px"].get(src)
+            return c_px.frame(st) if c_px is not None and not c_px.failed else None
+
+        def still(src):
+            if src not in P["imgs"]:
+                import cv2
+                P["imgs"][src] = cv2.imread(src)
+            return P["imgs"][src]
+
+        # ---- preview: the picture at the playhead, built from the small copies
+        def compose(t, maxw, maxh):
+            import numpy as np
+            import cv2
+            W, H = canvas_wh()
+            k = min(maxw / float(W), maxh / float(H))
+            pw, ph = max(2, int(W * k)), max(2, int(H * k))
+            out = np.zeros((ph, pw, 3), np.uint8)
+            for tr in reversed([t_ for t_ in P["p"]["tracks"] if t_["kind"] == "v" and not t_.get("hide")]):
+                for c in tr["clips"]:
+                    if not (c["pos"] <= t < c["pos"] + c["dur"]):
+                        continue
+                    fr = still(c["src"]) if c["media"] == "i" else src_frame(c["src"], c["in"] + (t - c["pos"]))
+                    if fr is None:
+                        continue
+                    sc = max(5.0, float(c.get("sc", 100))) / 100.0
+                    bh, bw = fr.shape[:2]
+                    f = min(pw * sc / bw, ph * sc / bh)
+                    nw, nh = max(1, int(bw * f)), max(1, int(bh * f))
+                    img = cv2.resize(fr, (nw, nh), interpolation=cv2.INTER_AREA if f < 1 else cv2.INTER_LINEAR)
+                    x0 = int((pw - nw) / 2 + pw * float(c.get("x", 0)) / 100)
+                    y0 = int((ph - nh) / 2 + ph * float(c.get("y", 0)) / 100)
+                    xa, ya, xb, yb = max(0, x0), max(0, y0), min(pw, x0 + nw), min(ph, y0 + nh)
+                    if xb <= xa or yb <= ya:
+                        continue
+                    al = 1.0
+                    fi, fo = float(c.get("fi", 0) or 0), float(c.get("fo", 0) or 0)
+                    if fi > 0:
+                        al = min(al, (t - c["pos"]) / fi)
+                    if fo > 0:
+                        al = min(al, (c["pos"] + c["dur"] - t) / fo)
+                    al = min(max(al, 0.0), 1.0)
+                    part = img[ya - y0:yb - y0, xa - x0:xb - x0]
+                    if al >= 0.999:
+                        out[ya:yb, xa:xb] = part
+                    else:
+                        out[ya:yb, xa:xb] = (out[ya:yb, xa:xb] * (1 - al) + part * al).astype(np.uint8)
+            return out
+
+        def show_preview(*_):
+            try:
+                import cv2
+                t = P["t"]
+                key = (round(t, 3), json.dumps(P["p"]["tracks"], sort_keys=True)[:20000], canvas_var.get(), sum(len(px.frames) for px in P["px"].values()))
+                if key == P["pvkey"]:
+                    return
+                P["pvkey"] = key
+                mw, mh = max(200, stage.winfo_width() - 8), max(120, stage.winfo_height() - 8)
+                P["pv"] = tk.PhotoImage(data=zp_ppm(cv2, compose(t, mw, mh), mw, mh))
+                pic.configure(image=P["pv"])
+            except (tk.TclError, ImportError, ValueError, KeyError) as e:
+                write_log(f"timeline preview: {e!r}")
+
+        # ---- drawing the timeline
+        def rows():
+            """[(track index, y top, height)]"""
+            y, out = RULER_H, []
+            for i, t in enumerate(P["p"]["tracks"]):
+                h = ROW[t["kind"]]
+                out.append((i, y, h))
+                y += h + 4
+            return out, y
+
+        def thumb(src, st, h):
+            key = (src, int(st * 2), h)
+            if key not in P["thumbs"]:
+                import cv2
+                fr = src_frame(src, st)
+                if fr is None:
+                    return None
+                f = h / float(fr.shape[0])
+                P["thumbs"][key] = tk.PhotoImage(data=zp_ppm(cv2, fr, int(fr.shape[1] * f) + 1, h))
+                if len(P["thumbs"]) > 400:
+                    P["thumbs"].pop(next(iter(P["thumbs"])))
+            return P["thumbs"][key]
+
+        def redraw(*_):
+            if not win.winfo_exists():
+                return
+            cv.delete("all")
+            head.delete("all")
+            rws, total_h = rows()
+            end = max(dur_all(), 10.0) + 10.0
+            cv.configure(scrollregion=(0, 0, x_of(end), total_h), height=min(total_h + 4, 330))
+            head.configure(height=min(total_h + 4, 330))
+            x0v = cv.canvasx(0)
+            x1v = x0v + max(300, cv.winfo_width())
+            step = next((s_ for s_ in (0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if s_ * P["pps"] >= 70), 600)
+            t = int(t_of(x0v) // step) * step
+            while x_of(t) <= x1v:
+                cv.create_line(x_of(t), RULER_H - 8, x_of(t), RULER_H, fill="#888")
+                cv.create_text(x_of(t) + 3, RULER_H - 10, text=clock(t), anchor="sw", fill="#bbbbbb", font=f_small)
+                t += step
+            for i, ytop, h in rws:
+                tr = P["p"]["tracks"][i]
+                cv.create_rectangle(0, ytop, x_of(end), ytop + h, fill=C_ROW, outline="")
+                head.create_rectangle(0, ytop, HEAD_W, ytop + h, fill=C_ROW, outline="")
+                head.create_text(8, ytop + 6, anchor="nw", text=tr["name"], fill=C_TXT, font=f_small)
+                tag = "M" if tr["kind"] == "a" else "H"
+                on = tr.get("mute") if tr["kind"] == "a" else tr.get("hide")
+                head.create_rectangle(8, ytop + h - 22, 30, ytop + h - 4, fill="#b3402e" if on else "#3a3a3a", outline="", tags=f"tg{i}")
+                head.create_text(19, ytop + h - 13, text=tag, fill=C_TXT, font=f_small, tags=f"tg{i}")
+                if not tr["clips"]:
+                    head.create_rectangle(HEAD_W - 28, ytop + h - 22, HEAD_W - 6, ytop + h - 4, fill="#3a3a3a", outline="", tags=f"rm{i}")
+                    head.create_text(HEAD_W - 17, ytop + h - 13, text="x", fill=C_TXT, font=f_small, tags=f"rm{i}")
+                for c in tr["clips"]:
+                    xa, xb = x_of(c["pos"]), x_of(c["pos"] + c["dur"])
+                    if xb < x0v - 5 or xa > x1v + 5:
+                        continue
+                    col = C_A if c["media"] == "a" else (C_I if c["media"] == "i" else C_V)
+                    selected = P["sel"] is not None and c["id"] in {x["id"] for x in tl_group(P["p"], P["sel"])}
+                    cv.create_rectangle(xa, ytop + 1, xb, ytop + h - 1, fill=col, outline=C_SEL if selected else "#0d0d0d", width=3 if selected else 1, tags=f"c{c['id']}")
+                    if c["media"] == "v":
+                        th = h - 4
+                        tw = max(30, int(th * 16 / 9))
+                        xx = max(xa + 2, x0v - tw)
+                        while xx < min(xb - 2, x1v):
+                            im = thumb(c["src"], c["in"] + (xx - xa) / P["pps"], th)
+                            if im is not None and xx + im.width() <= xb:
+                                cv.create_image(xx, ytop + 2, image=im, anchor="nw", tags=f"c{c['id']}")
+                            xx += tw
+                    elif c["media"] == "a":
+                        pk = P["peaks"].get(c["src"])
+                        if pk is not None and len(pk) > 0:
+                            mid_y = ytop + h / 2 + 6
+                            xx = max(xa, x0v)
+                            while xx < min(xb, x1v):
+                                i0 = int((c["in"] + (xx - xa) / P["pps"]) * 20)
+                                if 0 <= i0 < len(pk):
+                                    amp = min(1.0, float(pk[i0]) * float(c.get("vol", 100)) / 100.0) * (h / 2 - 10)
+                                    cv.create_line(xx, mid_y - amp, xx, mid_y + amp, fill="#e5d4ff", tags=f"c{c['id']}")
+                                xx += 2
+                    label = Path(c["src"]).name
+                    cv.create_rectangle(xa + 1, ytop + 1, min(xb - 1, xa + 8 + f_small.measure(label)), ytop + 17, fill="#000000", stipple="gray50", outline="", tags=f"c{c['id']}")
+                    cv.create_text(xa + 4, ytop + 2, anchor="nw", text=label, fill=C_TXT, font=f_small, tags=f"c{c['id']}")
+                    if selected:
+                        for hx in (xa, xb):
+                            cv.create_rectangle(hx - 3, ytop + 1, hx + 3, ytop + h - 1, fill=C_SEL, outline="", tags=f"c{c['id']}")
+            xp = x_of(P["t"])
+            cv.create_line(xp, 0, xp, total_h, fill="#ff5252", width=2, tags="ph")
+            cv.create_polygon(xp - 6, 0, xp + 6, 0, xp, 10, fill="#ff5252", outline="", tags="ph")
+            tcur.configure(text=f"{clock(P['t'])} / {clock(dur_all())}")
+
+        def changed():
+            for tr in P["p"]["tracks"]:
+                for c in tr["clips"]:
+                    need_proxy(c)
+            P["pvkey"] = None
+            redraw()
+            show_preview()
+            fill_props()
+
+        # ---- mouse on the timeline
+        def clip_at(x, y):
+            rws, _ = rows()
+            for i, ytop, h in rws:
+                if ytop <= y < ytop + h:
+                    for c in P["p"]["tracks"][i]["clips"]:
+                        if x_of(c["pos"]) - 3 <= x <= x_of(c["pos"] + c["dur"]) + 3:
+                            return i, c
+                    return i, None
+            return None, None
+
+        def set_time(t, redraw_now=True):
+            P["t"] = min(max(0.0, t), max(dur_all(), 0.0))
+            P["pvkey"] = None
+            cv.delete("ph")
+            xp = x_of(P["t"])
+            _, th_ = rows()
+            cv.create_line(xp, 0, xp, th_, fill="#ff5252", width=2, tags="ph")
+            cv.create_polygon(xp - 6, 0, xp + 6, 0, xp, 10, fill="#ff5252", outline="", tags="ph")
+            tcur.configure(text=f"{clock(P['t'])} / {clock(dur_all())}")
+            show_preview()
+
+        def c_press(e):
+            cv.focus_set()
+            x, y = cv.canvasx(e.x), cv.canvasy(e.y)
+            if y < RULER_H:
+                P["drag"] = {"mode": "scrub"}
+                set_time(t_of(x))
+                return
+            ti, c = clip_at(x, y)
+            if c is None:
+                P["sel"] = None
+                P["drag"] = {"mode": "scrub"}
+                set_time(t_of(x))
+                changed()
+                return
+            P["sel"] = c["id"]
+            xa, xb = x_of(c["pos"]), x_of(c["pos"] + c["dur"])
+            mode = "l" if abs(x - xa) <= 7 else ("r" if abs(x - xb) <= 7 else "m")
+            P["drag"] = {"mode": mode, "id": c["id"], "x": x, "pos": c["pos"], "snap0": json.dumps(P["p"]), "moved": False, "ti": ti}
+            redraw()
+            fill_props()
+
+        def c_drag(e):
+            d = P["drag"]
+            if not d:
+                return
+            x, y = cv.canvasx(e.x), cv.canvasy(e.y)
+            if d["mode"] == "scrub":
+                set_time(t_of(x))
+                return
+            p = P["p"]
+            ti, c = tl_find(p, d["id"])
+            if c is None:
+                return
+            grp = {g["id"] for g in tl_group(p, d["id"])}
+            th = 8.0 / P["pps"]
+            ph = P["t"] if P["snap"] else None
+            if d["mode"] == "m":
+                np_ = d["pos"] + (x - d["x"]) / P["pps"]
+                if P["snap"]:
+                    a, b = tl_snap(p, np_, grp, th, ph), tl_snap(p, np_ + c["dur"], grp, th, ph) - c["dur"]
+                    np_ = a if abs(a - np_) <= abs(b - np_) else b
+                dest = None
+                rws, _ = rows()
+                for i, ytop, h in rws:
+                    if ytop <= y < ytop + h and p["tracks"][i]["kind"] == p["tracks"][ti]["kind"] and i != ti:
+                        dest = i
+                if tl_move(p, d["id"], max(0.0, np_), dest):
+                    d["moved"] = True
+            else:
+                tt = t_of(x)
+                if P["snap"]:
+                    tt = tl_snap(p, tt, grp, th, ph)
+                if tl_trim(p, d["id"], d["mode"], tt):
+                    d["moved"] = True
+            P["pvkey"] = None
+            redraw()
+            show_preview()
+
+        def c_release(_e):
+            d, P["drag"] = P["drag"], None
+            if d and d.get("moved"):
+                P["undo"].append(d["snap0"])
+                del P["undo"][:-60]
+                P["redo"].clear()
+                changed()
+
+        def c_motion(e):
+            if P["drag"]:
+                return
+            x, y = cv.canvasx(e.x), cv.canvasy(e.y)
+            ti, c = clip_at(x, y)
+            cur = "arrow"
+            if c is not None:
+                cur = "sb_h_double_arrow" if (abs(x - x_of(c["pos"])) <= 7 or abs(x - x_of(c["pos"] + c["dur"])) <= 7) else "fleur"
+            try:
+                cv.configure(cursor=cur)
+            except tk.TclError:
+                pass
+
+        def c_wheel(e):
+            if e.state & 0x4:  # Ctrl + wheel = zoom
+                zoom(1.25 if e.delta > 0 else 0.8)
+            else:
+                cv.xview_scroll(-3 if e.delta > 0 else 3, "units")
+                redraw()
+        cv.bind("<ButtonPress-1>", c_press)
+        cv.bind("<B1-Motion>", c_drag)
+        cv.bind("<ButtonRelease-1>", c_release)
+        cv.bind("<Motion>", c_motion)
+        cv.bind("<MouseWheel>", c_wheel)
+        cv.bind("<Configure>", lambda e: redraw())
+
+        def h_press(e):
+            for i, ytop, h in rows()[0]:
+                if ytop <= e.y < ytop + h and h - 22 <= e.y - ytop <= h - 4:
+                    tr = P["p"]["tracks"][i]
+                    if 8 <= e.x <= 30:
+                        snapshot()
+                        key = "mute" if tr["kind"] == "a" else "hide"
+                        tr[key] = not tr.get(key)
+                        changed()
+                    elif e.x >= HEAD_W - 28 and not tr["clips"] and sum(1 for t_ in P["p"]["tracks"] if t_["kind"] == tr["kind"]) > 1:
+                        snapshot()
+                        P["p"]["tracks"].pop(i)
+                        changed()
+                    return
+        head.bind("<ButtonPress-1>", h_press)
+
+        # ---- actions
+        def zoom(f):
+            c = P["t"]
+            P["pps"] = min(400.0, max(2.0, P["pps"] * f))
+            redraw()
+            cv.xview_moveto(max(0.0, (x_of(c) - cv.winfo_width() / 2) / max(1.0, float(cv.cget("scrollregion").split()[2]))))
+            redraw()
+
+        def zoom_fit():
+            P["pps"] = min(400.0, max(2.0, (max(300, cv.winfo_width()) - 30) / max(5.0, dur_all())))
+            cv.xview_moveto(0)
+            redraw()
+
+        def add_files():
+            fs = filedialog.askopenfilenames(parent=win, title="Add video, photo or audio files",
+                                             filetypes=[("Media files", " ".join("*" + e for e in sorted(VIDEO_EXT | AUDIO_EXT | IMAGE_EXT))), ("All files", "*.*")])
+            if not fs:
+                return
+            snapshot()
+            for f in fs:
+                try:
+                    tl_add(P["p"], f, info(f))
+                except ValueError as e:
+                    messagebox.showwarning(APP, str(e), parent=win)
+            changed()
+            if len(P["undo"]) == 1:
+                zoom_fit()
+
+        def add_track(kind):
+            snapshot()
+            tl_add_track(P["p"], kind)
+            changed()
+
+        def split(*_):
+            snapshot()
+            n = tl_split(P["p"], P["t"], P["sel"])
+            if not n:
+                P["undo"].pop()
+                status.configure(text="Nothing to split here: move the red line over a clip first (or select one).")
+                return
+            changed()
+
+        def delete(*_):
+            if P["sel"] is None:
+                return
+            snapshot()
+            tl_delete(P["p"], P["sel"])
+            P["sel"] = None
+            changed()
+
+        def unlink():
+            c = sel_clip()
+            if c is not None and c.get("g"):
+                snapshot()
+                for x in tl_group(P["p"], c["id"]):
+                    x["g"] = 0
+                changed()
+
+        def save_project():
+            f = P["path"] or filedialog.asksaveasfilename(parent=win, defaultextension=".omtl", filetypes=[("Timeline project", "*.omtl")], title="Save the timeline project")
+            if f:
+                P["p"]["canvas"] = canvas_var.get()
+                Path(f).write_text(json.dumps(P["p"], indent=1), encoding="utf-8")
+                P["path"] = f
+                status.configure(text=f"Saved {f}")
+
+        def open_project():
+            f = filedialog.askopenfilename(parent=win, filetypes=[("Timeline project", "*.omtl"), ("All files", "*.*")], title="Open a timeline project")
+            if f:
+                try:
+                    P["p"] = tl_parse(Path(f).read_text(encoding="utf-8"))
+                except (OSError, ValueError) as e:
+                    messagebox.showwarning(APP, str(e), parent=win)
+                    return
+                P["path"], P["sel"], P["undo"], P["redo"] = f, None, [], []
+                canvas_var.set(P["p"].get("canvas") or TL_CANVAS[0])
+                changed()
+                zoom_fit()
+
+        # ---- playing
+        def stop_play():
+            if P["play"] is not None:
+                try:
+                    win.after_cancel(P["play"]["after"])
+                except (tk.TclError, KeyError):
+                    pass
+                P["play"] = None
+            play_btn.configure(text="▶  Play")
+
+        def play_tick():
+            pl_ = P["play"]
+            if pl_ is None or not win.winfo_exists():
+                return
+            now = time.monotonic()
+            t = P["t"] + (now - pl_["last"])
+            pl_["last"] = now
+            if t >= dur_all():
+                set_time(dur_all())
+                stop_play()
+                return
+            set_time(t)
+            xv = cv.canvasx(0)
+            if x_of(t) > xv + cv.winfo_width() - 40:
+                cv.xview_moveto(x_of(t) / max(1.0, float(cv.cget("scrollregion").split()[2])))
+                redraw()
+            pl_["after"] = win.after(40, play_tick)
+
+        def toggle_play(*_):
+            if P["play"] is not None:
+                stop_play()
+                return
+            if dur_all() <= 0:
+                return
+            if P["t"] >= dur_all() - 0.05:
+                set_time(0.0)
+            P["play"] = {"last": time.monotonic(), "after": None}
+            play_btn.configure(text="⏸  Pause")
+            P["play"]["after"] = win.after(1, play_tick)
+
+        def play_sound():
+            """Render 10 s from the red line at a small size, with sound, and play it."""
+            try:
+                p = copy.deepcopy(P["p"])
+                p["canvas"] = canvas_var.get()
+                infos = {c["src"]: info(c["src"]) for t_ in p["tracks"] for c in t_["clips"]}
+                W, H = tl_canvas(p, first_video_info())
+                args, fg, total, has_a = tl_graph(p, infos, (W, H))
+            except ValueError as e:
+                messagebox.showwarning(APP, str(e), parent=win)
+                return
+            t0 = min(P["t"], max(0.0, total - 1.0))
+            sw = 640
+            sh = max(2, int(H * sw / W) // 2 * 2)
+            out = os.path.join(tempfile.gettempdir(), "om_timeline_sample.mp4")
+            status.configure(text="Making a 10 second sample with sound...")
+
+            def work():
+                cmd = [FFMPEG, "-hide_banner", "-nostdin", "-y", "-loglevel", "error"] + args + ["-filter_complex", fg, "-map", "[v]"] + (["-map", "[a]"] if has_a else []) + \
+                      ["-t", f"{total:.3f}", "-s", f"{sw}x{sh}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p"] + \
+                      (["-c:a", "aac", "-b:a", "128k"] if has_a else []) + ["-ss", f"{t0:.3f}", "-t", "10", out]
+                try:
+                    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
+                    ok = r.returncode == 0 and os.path.exists(out)
+                except (subprocess.SubprocessError, OSError):
+                    ok = False
+
+                def done():
+                    if not ok:
+                        status.configure(text="Could not make the sample (see the log for details).")
+                        return
+                    status.configure(text="Playing the sample.")
+                    fp = find_tool("ffplay")
+                    try:
+                        if fp:
+                            subprocess.Popen([fp, "-autoexit", "-loglevel", "error", out], creationflags=NO_WINDOW)
+                        else:
+                            os.startfile(out)  # noqa: S606
+                    except (OSError, AttributeError) as e:
+                        status.configure(text=f"Could not play the sample: {e}")
+                q.put(("call", done))
+            threading.Thread(target=work, daemon=True).start()
+
+        def export():
+            p = P["p"]
+            if state.get("running"):
+                messagebox.showinfo(APP, "Another job is running. Wait for it to finish (or add this to the queue from the main window).", parent=win)
+                return
+            first = next((c for t_ in p["tracks"] for c in t_["clips"] if c["media"] in ("v", "i")), None)
+            if first is None:
+                messagebox.showwarning(APP, "Add at least one video or picture clip first.", parent=win)
+                return
+            if not have_ff:
+                messagebox.showerror(APP, "ffmpeg is not installed yet. Restart the app and choose Install ffmpeg when asked.", parent=win)
+                return
+            p["canvas"] = canvas_var.get()
+            outdir = out_var.get().strip() or None
+            start(spec, ([first["src"]], {"project": json.dumps(p), "canvas": canvas_var.get()}, outdir))
+            status.configure(text="Exporting... watch the progress bar in the main window. The result is saved next to the first clip (or in your output folder).")
+
+        # ---- the toolbar
+        canvas_var = tk.StringVar(value=TL_CANVAS[0])
+        ttk.Button(top, text="Add clips...", command=add_files).pack(side="left")
+        ttk.Button(top, text="+ Video track", command=lambda: add_track("v")).pack(side="left", padx=(6, 0))
+        ttk.Button(top, text="+ Audio track", command=lambda: add_track("a")).pack(side="left", padx=(6, 12))
+        ttk.Button(top, text="Split (S)", command=split).pack(side="left")
+        ttk.Button(top, text="Delete", command=delete).pack(side="left", padx=(6, 0))
+        ttk.Button(top, text="Undo", command=undo).pack(side="left", padx=(12, 0))
+        ttk.Button(top, text="Redo", command=redo).pack(side="left", padx=(6, 12))
+        snap_v = tk.BooleanVar(value=True)
+        ttk.Checkbutton(top, text="Snap", variable=snap_v, command=lambda: P.update(snap=snap_v.get())).pack(side="left", padx=(0, 12))
+        ttk.Label(top, text="Picture:", style="Muted.TLabel").pack(side="left")
+        cb_ = ttk.Combobox(top, textvariable=canvas_var, values=TL_CANVAS, state="readonly", width=22)
+        cb_.pack(side="left", padx=(4, 0))
+        cb_.bind("<<ComboboxSelected>>", lambda e: (P.update(pvkey=None), show_preview()))
+        ttk.Button(top, text="Export", command=export).pack(side="right")
+        ttk.Button(top, text="Open...", command=open_project).pack(side="right", padx=(0, 6))
+        ttk.Button(top, text="Save...", command=save_project).pack(side="right", padx=(0, 6))
+        play_btn = ttk.Button(bar, text="▶  Play", command=toggle_play, width=10)
+        play_btn.pack(side="left")
+        ttk.Button(bar, text="Play with sound (10 s)", command=play_sound).pack(side="left", padx=(6, 12))
+        tcur = ttk.Label(bar, text="0:00.0 / 0:00.0", style="Muted.TLabel", width=18)
+        tcur.pack(side="left")
+        ttk.Button(bar, text="Zoom +", command=lambda: zoom(1.4)).pack(side="right")
+        ttk.Button(bar, text="Zoom -", command=lambda: zoom(1 / 1.4)).pack(side="right", padx=(0, 6))
+        ttk.Button(bar, text="Fit", command=zoom_fit).pack(side="right", padx=(0, 6))
+
+        # ---- the properties of the selected clip
+        pv = {k: tk.StringVar() for k in ("pos", "dur", "vol", "fi", "fo", "x", "y", "sc")}
+        own_sound = tk.BooleanVar(value=True)
+        pf = {}
+        r_ = 0
+        pname = ttk.Label(props, text="Nothing selected", wraplength=225, justify="left")
+        pname.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        for key, lab in (("pos", "Starts at (s)"), ("dur", "Length (s)"), ("vol", "Volume (%)"), ("fi", "Fade in (s)"), ("fo", "Fade out (s)"),
+                         ("x", "Across (%)"), ("y", "Down (%)"), ("sc", "Size (%)")):
+            r_ += 1
+            pf[key] = (ttk.Label(props, text=lab), ttk.Entry(props, textvariable=pv[key], width=9))
+            pf[key][0].grid(row=r_, column=0, sticky="w", pady=2)
+            pf[key][1].grid(row=r_, column=1, sticky="e", pady=2)
+        r_ += 1
+        own_cb = ttk.Checkbutton(props, text="Use this video's own sound", variable=own_sound)
+        own_cb.grid(row=r_, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        r_ += 1
+        unl_btn = ttk.Button(props, text="Unlink picture and sound", command=unlink)
+        unl_btn.grid(row=r_, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        r_ += 1
+        ttk.Label(props, text="Press Enter after typing a number.", style="Muted.TLabel", wraplength=225).grid(row=r_, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        def fill_props():
+            c = sel_clip()
+            P["busy"] = True
+            try:
+                if c is None:
+                    pname.configure(text="Nothing selected")
+                    for k, (a_, b_) in pf.items():
+                        pv[k].set("")
+                        b_.state(["disabled"])
+                    own_cb.state(["disabled"])
+                    unl_btn.state(["disabled"])
+                    return
+                pname.configure(text=Path(c["src"]).name)
+                for k, (a_, b_) in pf.items():
+                    b_.state(["!disabled"] if (k not in ("x", "y", "sc") or c["media"] in ("v", "i")) and (k != "vol" or c["media"] != "i") else ["disabled"])
+                    v = c.get(k, 0) if k not in ("pos", "dur") else c[k]
+                    pv[k].set(("%.2f" % float(v)).rstrip("0").rstrip(".") if v != "" else "")
+                own_sound.set(not c.get("vm"))
+                own_cb.state(["!disabled"] if c["media"] == "v" else ["disabled"])
+                unl_btn.state(["!disabled"] if c.get("g") else ["disabled"])
+            finally:
+                P["busy"] = False
+
+        def apply_props(*_):
+            c = sel_clip()
+            if c is None or P["busy"]:
+                return
+            try:
+                vals = {k: float(pv[k].get()) for k in pv if pv[k].get().strip() != ""}
+            except ValueError:
+                fill_props()
+                return
+            snapshot()
+            ids = {x["id"] for x in tl_group(P["p"], c["id"])}
+            if "pos" in vals and abs(vals["pos"] - c["pos"]) > 1e-6:
+                tl_move(P["p"], c["id"], max(0.0, vals["pos"]))
+            if "dur" in vals and abs(vals["dur"] - c["dur"]) > 1e-6:
+                tl_trim(P["p"], c["id"], "r", c["pos"] + max(0.1, vals["dur"]))
+            for k in ("vol", "fi", "fo", "x", "y", "sc"):
+                if k in vals:
+                    c[k] = min(max(vals[k], 0.0), 200.0) if k == "vol" else (max(vals[k], 0.0) if k in ("fi", "fo") else vals[k])
+            if c["media"] == "v":
+                c["vm"] = not own_sound.get()
+                if c.get("g") and own_sound.get():  # sound comes from the video itself, so mute its linked audio clip instead of doubling
+                    pass
+            changed()
+        for k in pv:
+            pf[k][1].bind("<Return>", apply_props)
+            pf[k][1].bind("<FocusOut>", apply_props)
+        own_cb.configure(command=apply_props)
+
+        def on_close():
+            stop_play()
+            for px in P["px"].values():
+                px.stop()
+            state["tl_win"] = None
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+        win.protocol("WM_DELETE_WINDOW", on_close)
+        win.bind("<space>", lambda e: (toggle_play() if win.focus_get() is not None and "entry" not in str(win.focus_get()).lower() else None))
+        win.bind("s", lambda e: split() if "entry" not in str(win.focus_get()).lower() else None)
+        win.bind("<Delete>", lambda e: delete() if "entry" not in str(win.focus_get()).lower() else None)
+        win.bind("<Control-z>", undo)
+        win.bind("<Control-y>", redo)
+        win.bind("<Control-Z>", redo)
+        changed()
+        win.after(200, show_preview)
+
     def open_dialog(spec):
+        if spec["id"] == "timeline":
+            return open_timeline(spec)
         top_ = tk.Toplevel(root)
         top_.title(spec["label"])
         top_.transient(root)
