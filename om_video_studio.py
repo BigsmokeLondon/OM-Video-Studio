@@ -1295,6 +1295,167 @@ def b_crossfade(o, c):
     return [job(args + ["-filter_complex", ";".join(fc)] + maps + vcodec() + (AAC if has_a else []), c.out("_xfade", ".mp4"), L)]
 
 
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Timeline: a multi-track video and audio editor. The project is plain data (see tl_new) kept as JSON; the render is ONE ffmpeg command
+# (tl_graph) that lays every clip on a black canvas in time and mixes all the sound, so the saved video is full quality.
+#   project = {"v": 1, "canvas": "Match the first clip" | "1920x1080" ..., "fps": 30,
+#              "tracks": [{"kind": "v" | "a", "name": "...", "hide": False, "mute": False, "clips": [clip, ...]}, ...]}
+#   track order = top to bottom as drawn; the FIRST video track is on top of the picture.
+#   clip = {"id": n, "g": link group or 0, "src": path, "media": "v" | "a" | "i", "in": seconds into the source, "dur": seconds on the timeline,
+#           "pos": start on the timeline, "vol": 0-200 (percent), "vm": True = ignore this video's own sound, "fi"/"fo": fade seconds,
+#           "x"/"y": offset in percent of the canvas, "sc": size in percent (100 = fits the canvas)}
+TL_CANVAS = ["Match the first clip", "1920x1080 (landscape)", "1080x1920 (vertical)", "1080x1080 (square)", "1280x720 (landscape)", "1080x1350 (portrait)"]
+
+
+def tl_new():
+    return {"v": 1, "canvas": TL_CANVAS[0], "fps": 30, "next": 1,
+            "tracks": [{"kind": "v", "name": "Video 1", "hide": False, "mute": False, "clips": []},
+                       {"kind": "a", "name": "Audio 1", "hide": False, "mute": False, "clips": []}]}
+
+
+def tl_end(p):
+    return max([c["pos"] + c["dur"] for t in p["tracks"] for c in t["clips"]] or [0.0])
+
+
+def tl_parse(text):
+    """Project JSON text -> project dict (raises ValueError if unreadable)."""
+    try:
+        p = json.loads(text)
+        assert isinstance(p, dict) and isinstance(p["tracks"], list)
+        for t in p["tracks"]:
+            assert t["kind"] in ("v", "a")
+            for c in t["clips"]:
+                c["pos"], c["dur"], c["in"] = float(c["pos"]), float(c["dur"]), float(c.get("in", 0))
+                assert c["dur"] > 0
+        return p
+    except (ValueError, KeyError, TypeError, AssertionError):
+        raise ValueError("The timeline project could not be read.")
+
+
+def tl_canvas(p, first_info=None):
+    c = str(p.get("canvas") or TL_CANVAS[0])
+    m = re.match(r"(\d+)x(\d+)", c)
+    if m:
+        return int(m.group(1)) // 2 * 2, int(m.group(2)) // 2 * 2
+    if first_info and first_info.get("w") and first_info.get("h"):
+        return first_info["w"] // 2 * 2, first_info["h"] // 2 * 2
+    return 1920, 1080
+
+
+def tl_graph(p, infos, canvas):
+    """-> (input args, filter_complex text, total seconds, has_audio). infos = {path: probe dict}. Raises ValueError if there is nothing to render."""
+    W, H = canvas
+    fps = int(p.get("fps") or 30)
+    vtracks = [t for t in p["tracks"] if t["kind"] == "v" and not t.get("hide")]
+    atracks = [t for t in p["tracks"] if t["kind"] == "a" and not t.get("mute")]
+    vclips = [c for t in reversed(vtracks) for c in sorted(t["clips"], key=lambda c: c["pos"])]  # bottom track first
+    if not vclips:
+        raise ValueError("Add at least one video or picture clip to the timeline.")
+    aclips = []
+    for t in p["tracks"]:
+        if t.get("mute"):
+            continue
+        for c in t["clips"]:
+            if t["kind"] == "a" or (t["kind"] == "v" and not t.get("hide") and not c.get("vm") and infos.get(c["src"], {}).get("has_a")):
+                if t["kind"] == "a" and not infos.get(c["src"], {}).get("has_a"):
+                    continue
+                aclips.append(c)
+    total = max(tl_end(p), 0.1)
+    srcs = []
+    for c in vclips + aclips:
+        if c["src"] not in srcs:
+            srcs.append(c["src"])
+    idx = {s: i for i, s in enumerate(srcs)}
+    args = []
+    for s in srcs:
+        if Path(s).suffix.lower() in IMAGE_EXT:
+            args += ["-loop", "1", "-framerate", str(fps), "-t", f"{total:.3f}", "-i", s]
+        else:
+            args += ["-i", s]
+    fc = []
+    vuse, ause = {}, {}
+    for c in vclips:
+        vuse.setdefault(c["src"], []).append(c)
+    for c in aclips:
+        ause.setdefault(c["src"], []).append(c)
+    vlab, alab = {}, {}
+    for s, cl in vuse.items():
+        if len(cl) == 1:
+            vlab[cl[0]["id"]] = f"{idx[s]}:v"
+        else:
+            labs = [f"vs{idx[s]}_{k}" for k in range(len(cl))]
+            fc.append(f"[{idx[s]}:v]split={len(cl)}" + "".join(f"[{x}]" for x in labs))
+            for c, x in zip(cl, labs):
+                vlab[c["id"]] = x
+    for s, cl in ause.items():
+        if len(cl) == 1:
+            alab[cl[0]["id"]] = f"{idx[s]}:a"
+        else:
+            labs = [f"as{idx[s]}_{k}" for k in range(len(cl))]
+            fc.append(f"[{idx[s]}:a]asplit={len(cl)}" + "".join(f"[{x}]" for x in labs))
+            for c, x in zip(cl, labs):
+                alab[c["id"]] = x
+    fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={total:.3f}[b0]")
+    prev = "b0"
+    for n, c in enumerate(vclips):
+        sc = max(5.0, float(c.get("sc", 100))) / 100.0
+        ch = [f"trim=start={c['in']:.3f}:duration={c['dur']:.3f}", "setpts=PTS-STARTPTS", f"fps={fps}",
+              f"scale={2 * round(W * sc / 2)}:{2 * round(H * sc / 2)}:force_original_aspect_ratio=decrease", "setsar=1"]
+        fi, fo = float(c.get("fi", 0) or 0), float(c.get("fo", 0) or 0)
+        if fi > 0 or fo > 0:
+            ch.append("format=yuva420p")
+            if fi > 0:
+                ch.append(f"fade=t=in:st=0:d={min(fi, c['dur']):.3f}:alpha=1")
+            if fo > 0:
+                ch.append(f"fade=t=out:st={max(0.0, c['dur'] - fo):.3f}:d={min(fo, c['dur']):.3f}:alpha=1")
+        ch.append(f"setpts=PTS+{c['pos']:.3f}/TB")
+        fc.append(f"[{vlab[c['id']]}]" + ",".join(ch) + f"[cv{n}]")
+        nxt = f"b{n + 1}"
+        x = f"(W-w)/2+W*{float(c.get('x', 0)) / 100:.4f}"
+        y = f"(H-h)/2+H*{float(c.get('y', 0)) / 100:.4f}"
+        fc.append(f"[{prev}][cv{n}]overlay=x='{x}':y='{y}':enable='between(t,{c['pos']:.3f},{c['pos'] + c['dur']:.3f})':eof_action=pass:format=auto[{nxt}]")
+        prev = nxt
+    fc.append(f"[{prev}]format=yuv420p[v]")
+    for n, c in enumerate(aclips):
+        ch = [f"atrim=start={c['in']:.3f}:duration={c['dur']:.3f}", "asetpts=PTS-STARTPTS", "aresample=48000", "aformat=channel_layouts=stereo"]
+        vol = max(0.0, float(c.get("vol", 100))) / 100.0
+        if abs(vol - 1.0) > 0.001:
+            ch.append(f"volume={vol:.3f}")
+        fi, fo = float(c.get("fi", 0) or 0), float(c.get("fo", 0) or 0)
+        if fi > 0:
+            ch.append(f"afade=t=in:st=0:d={min(fi, c['dur']):.3f}")
+        if fo > 0:
+            ch.append(f"afade=t=out:st={max(0.0, c['dur'] - fo):.3f}:d={min(fo, c['dur']):.3f}")
+        ms = int(round(c["pos"] * 1000))
+        ch.append(f"adelay={ms}|{ms}")
+        fc.append(f"[{alab[c['id']]}]" + ",".join(ch) + f"[ca{n}]")
+    if aclips:
+        if len(aclips) == 1:
+            fc.append("[ca0]alimiter=limit=0.97[a]")
+        else:
+            fc.append("".join(f"[ca{n}]" for n in range(len(aclips))) + f"amix=inputs={len(aclips)}:normalize=0:dropout_transition=0,alimiter=limit=0.97[a]")
+    return args, ";".join(fc), total, bool(aclips)
+
+
+@op("Combine", "timeline", "Timeline (multi-track video and audio editor)",
+    [O("project", "Project", "text", ""), O("canvas", "Picture size", "choice", TL_CANVAS[0], TL_CANVAS)],
+    tip="Lay clips on video and audio tracks, trim, split, fade and mix them, then export one video.")
+def b_timeline(o, c):
+    p = tl_parse(o.get("project") or "")
+    p["canvas"] = o.get("canvas") or p.get("canvas") or TL_CANVAS[0]
+    infos = {}
+    for t in p["tracks"]:
+        for cl in t["clips"]:
+            if cl["src"] not in infos:
+                if not os.path.exists(cl["src"]):
+                    raise ValueError(f"A clip's file is missing: {cl['src']}")
+                infos[cl["src"]] = probe(cl["src"])
+    first = next((infos[cl["src"]] for t in p["tracks"] if t["kind"] == "v" for cl in t["clips"]), None)
+    args, fg, total, has_a = tl_graph(p, infos, tl_canvas(p, first))
+    maps = ["-map", "[v]"] + (["-map", "[a]"] if has_a else [])
+    return [job(args + ["-filter_complex", fg] + maps + ["-t", f"{total:.3f}"] + vcodec() + (AAC if has_a else []), c.out("_timeline", ".mp4"), total)]
+
+
 # Slideshow: images -> video, optional Ken Burns zoompan, optional music, crossfades between photos. Uses folder_one logic (several images = one video).
 @op("Combine", "slideshow", "Photos to video (slideshow / Ken Burns)",
     [O("files", "More photos to add", "files"), O("secs", "Seconds per photo", "float", 4),
