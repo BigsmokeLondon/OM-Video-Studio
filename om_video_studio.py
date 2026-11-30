@@ -5937,7 +5937,7 @@ def gui():
         win.geometry("1240x820")
         win.minsize(900, 600)
         P = {"p": tl_new(), "sel": None, "t": 0.0, "pps": 40.0, "undo": [], "redo": [], "snap": True, "play": None, "drag": None,
-             "px": {}, "peaks": {}, "thumbs": {}, "imgs": {}, "infos": {}, "pv": None, "pvkey": None, "path": None, "busy": False}
+             "px": {}, "peaks": {}, "thumbs": {}, "imgs": {}, "infos": {}, "pv": None, "pvkey": None, "path": None, "busy": False, "pool": [], "mth": {}, "msel": None, "mdrag": None}
         ROW = {"v": 66, "a": 56}
         HEAD_W, RULER_H = 168, 28
         C_BG, C_ROW, C_V, C_I, C_A, C_SEL, C_TXT = "#1b1b1b", "#242424", "#2f6fdb", "#1f8a8a", "#8e5bd0", BRAND_GOLD, "#ffffff"
@@ -5950,14 +5950,17 @@ def gui():
         top.pack(fill="x")
         mid = ttk.Frame(win)
         mid.pack(fill="both", expand=True)
-        mid.columnconfigure(0, weight=1)
+        mid.columnconfigure(1, weight=1)
         mid.rowconfigure(0, weight=1)
         stage = tk.Frame(mid, bg="#101010")
-        stage.grid(row=0, column=0, sticky="nsew", padx=(8, 4), pady=4)
+        media = ttk.LabelFrame(mid, text="Media", padding=6, width=300)
+        media.grid(row=0, column=0, sticky="ns", padx=(8, 4), pady=4)
+        media.grid_propagate(False)
+        stage.grid(row=0, column=1, sticky="nsew", padx=(4, 4), pady=4)
         pic = tk.Label(stage, bg="#101010", bd=0)
         pic.pack(expand=True)
         props = ttk.LabelFrame(mid, text="Selected clip", padding=8, width=250)
-        props.grid(row=0, column=1, sticky="ns", padx=(4, 8), pady=4)
+        props.grid(row=0, column=2, sticky="ns", padx=(4, 8), pady=4)
         props.grid_propagate(False)
         bar = ttk.Frame(win, padding=(8, 0))
         bar.pack(fill="x")
@@ -6221,6 +6224,10 @@ def gui():
             for tr in P["p"]["tracks"]:
                 for c in tr["clips"]:
                     need_proxy(c)
+                    if c["src"] not in P["pool"]:
+                        P["pool"].append(c["src"])
+                        mthumb_start(c["src"])
+            mdraw()
             P["pvkey"] = None
             redraw()
             show_preview()
@@ -6370,11 +6377,125 @@ def gui():
             cv.xview_moveto(0)
             redraw()
 
+        # ---- the media pool on the left (like CapCut): import files, then click + or drag them onto the timeline
+        MROW = 74
+        imp_row = ttk.Frame(media)
+        imp_row.pack(fill="x")
+        mlist = tk.Canvas(media, width=270, bg=C_BG, highlightthickness=0)
+        mlist.pack(fill="both", expand=True, pady=(6, 0))
+        ttk.Label(media, text="Double-click or drag a file onto a track.", style="Muted.TLabel", wraplength=270).pack(fill="x", pady=(4, 0))
+
+        def pool_add(paths):
+            for f in paths:
+                if f not in P["pool"]:
+                    P["pool"].append(f)
+                    mthumb_start(f)
+            mdraw()
+
+        def mthumb_start(f):
+            def work():
+                try:
+                    import cv2
+                    import numpy as np
+                    if Path(f).suffix.lower() in AUDIO_EXT:
+                        return
+                    r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", "0.5", "-i", f, "-frames:v", "1", "-vf", "scale=128:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
+                                       capture_output=True, creationflags=NO_WINDOW)
+                    if not r.stdout:
+                        r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", f, "-frames:v", "1", "-vf", "scale=128:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
+                                           capture_output=True, creationflags=NO_WINDOW)
+                    img = cv2.imdecode(np.frombuffer(r.stdout, np.uint8), cv2.IMREAD_COLOR)
+                    if img is not None:
+                        ppm = zp_ppm(cv2, img, 96, 56)
+                        q.put(("call", lambda: (P["mth"].__setitem__(f, tk.PhotoImage(data=ppm)), mdraw())))
+                except Exception as e:  # noqa: BLE001
+                    write_log(f"timeline media thumbnail failed: {e!r}")
+            threading.Thread(target=work, daemon=True).start()
+
+        def mdraw(*_):
+            if not win.winfo_exists():
+                return
+            mlist.delete("all")
+            for i, f in enumerate(P["pool"]):
+                y = i * MROW
+                sel = P["msel"] == f
+                mlist.create_rectangle(0, y + 2, 270, y + MROW - 2, fill="#34312a" if sel else C_ROW, outline=C_SEL if sel else "")
+                im = P["mth"].get(f)
+                if im is not None:
+                    mlist.create_image(6, y + 8, image=im, anchor="nw")
+                else:
+                    mlist.create_rectangle(6, y + 8, 102, y + 64, fill=C_A if Path(f).suffix.lower() in AUDIO_EXT else "#333333", outline="")
+                    mlist.create_text(54, y + 36, text="audio" if Path(f).suffix.lower() in AUDIO_EXT else "...", fill=C_TXT, font=f_small)
+                nm = Path(f).name
+                mlist.create_text(110, y + 10, anchor="nw", text=(nm if len(nm) < 34 else nm[:31] + "..."), fill=C_TXT, font=f_small, width=156)
+                d = info(f).get("dur") or 0
+                mlist.create_text(110, y + 54, anchor="nw", text=(clock(d) if d else "picture"), fill="#aaaaaa", font=f_small)
+            mlist.configure(scrollregion=(0, 0, 270, max(len(P["pool"]) * MROW, 10)))
+
+        def m_at(y):
+            i = int(mlist.canvasy(y) // MROW)
+            return P["pool"][i] if 0 <= i < len(P["pool"]) else None
+
+        def add_to_timeline(f, pos=None, track=None):
+            snapshot()
+            try:
+                tl_add(P["p"], f, info(f), pos=pos, track=track)
+            except ValueError as e:
+                P["undo"].pop()
+                messagebox.showwarning(APP, str(e), parent=win)
+                return
+            changed()
+            if len(P["undo"]) == 1:
+                zoom_fit()
+
+        def m_press(e):
+            f = m_at(e.y)
+            P["msel"] = f
+            P["mdrag"] = f
+            mdraw()
+
+        def m_release(e):
+            f, P["mdrag"] = P["mdrag"], None
+            if not f:
+                return
+            try:
+                px_, py_ = win.winfo_pointerxy()
+                lx, ly = px_ - cv.winfo_rootx(), py_ - cv.winfo_rooty()
+                over = 0 <= lx < cv.winfo_width() and -RULER_H <= ly < cv.winfo_height()
+            except tk.TclError:
+                over = False
+            if over:
+                x, y = cv.canvasx(lx), cv.canvasy(ly)
+                kind = "a" if Path(f).suffix.lower() in AUDIO_EXT else "v"
+                tgt = None
+                for i, ytop, h in rows()[0]:
+                    if ytop <= y < ytop + h and P["p"]["tracks"][i]["kind"] == kind:
+                        tgt = P["p"]["tracks"][i]
+                add_to_timeline(f, pos=t_of(x), track=tgt)
+
+        def m_double(e):
+            f = m_at(e.y)
+            if f:
+                add_to_timeline(f)
+        mlist.bind("<ButtonPress-1>", m_press)
+        mlist.bind("<ButtonRelease-1>", m_release)
+        mlist.bind("<Double-Button-1>", m_double)
+        mlist.bind("<MouseWheel>", lambda e: (mlist.yview_scroll(-2 if e.delta > 0 else 2, "units"), mdraw()))
+
+        def import_files():
+            fs = filedialog.askopenfilenames(parent=win, title="Import video, photo or audio files",
+                                             filetypes=[("Media files", " ".join("*" + e for e in sorted(VIDEO_EXT | AUDIO_EXT | IMAGE_EXT))), ("All files", "*.*")])
+            if fs:
+                pool_add(list(fs))
+
+        ttk.Button(imp_row, style="TL.TButton", text="Import...", command=import_files).pack(side="left")
+
         def add_files():
             fs = filedialog.askopenfilenames(parent=win, title="Add video, photo or audio files",
                                              filetypes=[("Media files", " ".join("*" + e for e in sorted(VIDEO_EXT | AUDIO_EXT | IMAGE_EXT))), ("All files", "*.*")])
             if not fs:
                 return
+            pool_add(list(fs))
             snapshot()
             for f in fs:
                 try:
