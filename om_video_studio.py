@@ -6325,9 +6325,7 @@ def gui():
                     extra.append("vol %d%%" % round(float(tr.get("vol", 100))))
                 if abs(float(tr.get("op", 100)) - 100) > 0.5:
                     extra.append("opacity %d%%" % round(float(tr.get("op", 100))))
-                for si, (key, lab, hi) in enumerate((("vol", "Vol", 200), ("op", "Opa", 100))):
-                    if key == "op" and tr["kind"] != "v":
-                        continue
+                for si, (key, lab, hi) in enumerate(((k_, l_, h_) for k_, l_, h_ in (("op", "Opa", 100), ("vol", "Vol", 200)) if k_ == "vol" or tr["kind"] == "v")):
                     sy = ytop + 30 + si * 20
                     val = min(max(float(tr.get(key, 100)), 0.0), hi)
                     kx = SL0 + (SL1 - SL0) * val / hi
@@ -6535,9 +6533,9 @@ def gui():
                 if ytop <= ey < ytop + h:
                     tr = P["p"]["tracks"][i]
                     rel = ey - ytop
-                    for si, key in enumerate(("vol", "op")):
+                    for si, key in enumerate(("op", "vol") if tr["kind"] == "v" else ("vol",)):
                         sy = 30 + si * 20
-                        if abs(rel - sy) <= 9 and SL0 - 8 <= e.x <= SL1 + 8 and (key == "vol" or tr["kind"] == "v"):
+                        if abs(rel - sy) <= 9 and SL0 - 8 <= e.x <= SL1 + 8:
                             snapshot()
                             P["tsel"] = tr["name"]
                             P["hdrag"] = {"name": tr["name"], "key": key}
@@ -6797,7 +6795,7 @@ def gui():
             play_btn.set_text("⏸  Pause")
             P["play"]["after"] = win.after(1, play_tick)
 
-        def play_sound():
+        def play_sound(full=False):
             """Render 10 s from the red line at a small size, with sound, and play it. Only that 10 s is processed, and a wait window shows it is working."""
             if P.get("snd_busy"):
                 return
@@ -6805,8 +6803,9 @@ def gui():
                 p = copy.deepcopy(P["p"])
                 p["canvas"] = canvas_var.get()
                 W, H = tl_canvas(p, first_video_info())
-                t0 = min(P["t"], max(0.0, tl_end(p) - 1.0))
-                p = tl_window(p, t0, 10.0)
+                if not full:
+                    t0 = min(P["t"], max(0.0, tl_end(p) - 1.0))
+                    p = tl_window(p, t0, 10.0)
                 infos = {c["src"]: info(c["src"]) for t_ in p["tracks"] for c in t_["clips"]}
                 args, fg, total, has_a = tl_graph(p, infos, (W, H))
             except ValueError:
@@ -6814,9 +6813,9 @@ def gui():
                 return
             sw = 640
             sh = max(2, int(H * sw / W) // 2 * 2)
-            out = os.path.join(tempfile.gettempdir(), "om_timeline_sample.mp4")
+            out = os.path.join(tempfile.gettempdir(), "om_timeline_full.mp4" if full else "om_timeline_sample.mp4")
             P["snd_busy"] = True
-            stat = {"t0": time.monotonic(), "proc": None, "cancel": False}
+            stat = {"t0": time.monotonic(), "proc": None, "cancel": False, "frac": 0.0}
             P["snd_stat"] = stat
             wait = tk.Toplevel(win)
             wait.title("Please wait")
@@ -6824,12 +6823,11 @@ def gui():
             wait.resizable(False, False)
             wait.configure(bg=pl["bg"])
             tk.Frame(wait, bg=GOLD, height=3).pack(fill="x")
-            ttk.Label(wait, text="Getting the sound and picture ready...", font=f_bold).pack(padx=24, pady=(16, 4))
+            ttk.Label(wait, text=("Rendering the whole timeline for playback..." if full else "Getting the sound and picture ready..."), font=f_bold).pack(padx=24, pady=(16, 4))
             wl = ttk.Label(wait, text="Please wait, this takes a few seconds (0 s)", style="Muted.TLabel")
             wl.pack(padx=24)
-            wb = ttk.Progressbar(wait, orient="horizontal", length=320, mode="indeterminate")
+            wb = ttk.Progressbar(wait, orient="horizontal", length=320, mode="determinate", maximum=1000)
             wb.pack(padx=24, pady=12)
-            wb.start(12)
             flat_btn(wait, "Cancel", lambda: (stat.update(cancel=True), stat["proc"] and stat["proc"].kill()), bgkey="bg").pack(pady=(0, 14))
             try:
                 wait.update_idletasks()
@@ -6841,21 +6839,33 @@ def gui():
                 if not P.get("snd_busy"):
                     return
                 try:
-                    wl.configure(text="Please wait, this takes a few seconds (%d s)" % int(time.monotonic() - stat["t0"]))
-                    wait.after(500, tick)
+                    wl.configure(text="Rendering %d%%   (%d s)   - the picture is small, the sound is full" % (round(stat["frac"] * 100), int(time.monotonic() - stat["t0"])))
+                    wb["value"] = stat["frac"] * 1000
+                    wait.after(400, tick)
                 except tk.TclError:
                     pass
             tick()
             status.configure(text="Making a 10 second sample with sound...")
 
             def work():
-                cmd = [FFMPEG, "-hide_banner", "-nostdin", "-y", "-loglevel", "error"] + args + ["-filter_complex", fg, "-map", "[v]"] + (["-map", "[a]"] if has_a else []) + \
+                cmd = [FFMPEG, "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-nostats", "-progress", "pipe:1"] + args + ["-filter_complex", fg, "-map", "[v]"] + (["-map", "[a]"] if has_a else []) + \
                       ["-t", f"{total:.3f}", "-s", f"{sw}x{sh}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p"] + \
                       (["-c:a", "aac", "-b:a", "128k"] if has_a else []) + [out]
                 ok = False
                 try:
-                    stat["proc"] = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, creationflags=NO_WINDOW)
-                    err = stat["proc"].communicate(timeout=300)[1]
+                    stat["proc"] = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", creationflags=NO_WINDOW)
+                    lines_ = []
+                    for ln in stat["proc"].stdout:
+                        ln = ln.strip()
+                        if ln.startswith("out_time_us=") or ln.startswith("out_time_ms="):
+                            try:
+                                stat["frac"] = min(0.99, max(0.0, int(ln.split("=")[1]) / 1e6 / max(total, 0.1)))
+                            except ValueError:
+                                pass
+                        elif "=" not in ln:
+                            lines_.append(ln)
+                    stat["proc"].wait()
+                    err = "\n".join(lines_[-30:])
                     ok = stat["proc"].returncode == 0 and os.path.exists(out)
                     if not ok and not stat["cancel"]:
                         write_log("timeline sample failed: " + (err or "")[-1500:])
@@ -6949,6 +6959,7 @@ def gui():
         play_btn = flat_btn(tbar, "\u25B6  Play", toggle_play, bgkey="bg")
         play_btn.pack(side="left")
         flat_btn(tbar, "Play with sound (10 s)", play_sound, bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(tbar, "Play full", lambda: play_sound(True), bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(tbar, "Stop", stop_all, bgkey="bg").pack(side="left", padx=(6, 12))
         win.bind("<Escape>", lambda e: stop_all())
         tcur = ttk.Label(tbar, text="0:00.0 / 0:00.0", style="Muted.TLabel", width=18)
@@ -7001,7 +7012,7 @@ def gui():
             P["pvkey"] = None
             redraw()
             show_preview()
-        for key, lab, hi in (("vol", "Volume %", 200), ("op", "Opacity %", 100)):
+        for key, lab, hi in (("op", "Opacity %", 100), ("vol", "Volume %", 200)):
             la_ = ttk.Label(tbar, text=lab)
             en_ = ttk.Entry(tbar, textvariable=tv_[key], width=5)
             sc_ = ttk.Scale(tbar, from_=0, to=hi, length=110, orient="horizontal", command=lambda v, k=key: slide(k, v))
