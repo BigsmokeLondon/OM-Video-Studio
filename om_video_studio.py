@@ -1823,7 +1823,7 @@ def b_timeline(o, c):
     infos = {}
     for t in p["tracks"]:
         for cl in t["clips"]:
-            if cl["src"] not in infos:
+            if cl["media"] != "f" and cl["src"] not in infos:
                 if not os.path.exists(cl["src"]):
                     raise ValueError(f"A clip's file is missing: {cl['src']}")
                 infos[cl["src"]] = probe(cl["src"])
@@ -2211,6 +2211,43 @@ def logo_times(area, start, end, dur):
         except (ValueError, TypeError):
             pass
         out.append((a, dur if b is None else min(b, dur)))
+    return out
+
+
+def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red"):
+    """Run ONE picture (raw BGR bytes, w x h) through a colour/effect tool with ffmpeg. -> raw BGR bytes of the same size (w and h are made even), or None."""
+    ent = next((e for e in FX.get(tool, []) if e[0] == name and e[3] is not None), None)
+    if ent is None:
+        return None
+    w2, h2 = w // 2 * 2, h // 2 * 2
+    if w2 < 16 or h2 < 16:
+        return None
+    if (w2, h2) != (w, h):
+        import numpy as np
+        raw = np.frombuffer(raw, np.uint8).reshape(h, w, 3)[:h2, :w2].tobytes()
+    a = min(100, max(0, float(ent[1] if amt is None else amt))) / 100.0
+    b = min(100, max(0, float(ent[2] if amt2 is None else amt2))) / 100.0
+    g = ent[3](a, b, w2, h2, str(colour or "Red")).replace("{i}", "[0:v]").replace("{o}", "[fxout]")
+    try:
+        r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w2}x{h2}", "-framerate", "30",
+                            "-i", "-", "-filter_complex", g, "-map", "[fxout]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+                           input=raw, capture_output=True, creationflags=NO_WINDOW, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 and len(r.stdout) == w2 * h2 * 3 else None
+
+
+def fx_cards(tool):
+    """[(effect name, short name to show on its card)] for the effects that can sit on the timeline (the logo remover needs a drawn box, so it is left out)."""
+    out, seen = [], set()
+    for e in FX[tool]:
+        if e[3] is None:
+            continue
+        sh = re.sub(r"\s*\(.*?\)", "", e[0]).strip() or e[0]
+        if sh in seen:
+            sh = e[0]
+        seen.add(sh)
+        out.append((e[0], sh))
     return out
 
 
@@ -6134,11 +6171,12 @@ def gui():
         win.minsize(900, 600)
         P = {"p": tl_new(), "sel": None, "t": 0.0, "pps": 40.0, "undo": [], "redo": [], "snap": True, "play": None, "drag": None,
              "px": {}, "peaks": {}, "thumbs": {}, "imgs": {}, "infos": {}, "pv": None, "pvkey": None, "path": None, "busy": False, "pool": [], "mth": {}, "msel": None, "mdrag": None, "tsel": None}
-        ROW = {"v": 100, "a": 78}
+        ROW = {"v": 100, "a": 78, "f": 62}
         HEAD_W, RULER_H = 168, 28
         SL0, SL1 = 44, HEAD_W - 40  # the little sliders in each track label
         pl = pal()
         C_BG, C_ROW, C_V, C_I, C_A, C_SEL, C_TXT = pl["log_bg"], pl["panel"], "#2f6fdb", "#1f8a8a", "#8e5bd0", GOLD, "#ffffff"
+        C_F = "#c2570c"
         FGT, MUT = pl["fg"], pl["muted"]
         win.configure(bg=pl["bg"])
         # the same navy band as the main window: logo, name, and where this tool lives
@@ -6285,6 +6323,8 @@ def gui():
 
         # ---- background copies for preview, thumbnails and waveforms
         def need_proxy(c):
+            if c["media"] == "f":
+                return
             if c["media"] == "v" and c["src"] not in P["px"]:
                 px = ZPProxy(c["src"])
                 px.start()
@@ -6329,7 +6369,7 @@ def gui():
             return P["imgs"][src]
 
         # ---- preview: the picture at the playhead, built from the small copies
-        def compose(t, maxw, maxh):
+        def compose(t, maxw, maxh, fx=True):
             import numpy as np
             import cv2
             W, H = canvas_wh()
@@ -6365,6 +6405,14 @@ def gui():
                         out[ya:yb, xa:xb] = part
                     else:
                         out[ya:yb, xa:xb] = (out[ya:yb, xa:xb] * (1 - al) + part * al).astype(np.uint8)
+            if fx and P["play"] is None:  # effects show in the picture while paused or scrubbing (not while playing, to keep it smooth)
+                for tr in reversed([t_ for t_ in P["p"]["tracks"] if t_["kind"] == "f" and not t_.get("hide")]):
+                    for c in tr["clips"]:
+                        if c["pos"] <= t < c["pos"] + c["dur"]:
+                            res = fx_apply_frame(out.tobytes(), pw, ph, c["fx"], c["fxn"], c.get("amt"), c.get("amt2"), c.get("colour"))
+                            if res is not None:
+                                w2, h2 = pw // 2 * 2, ph // 2 * 2
+                                out[:h2, :w2] = np.frombuffer(res, np.uint8).reshape(h2, w2, 3)
             return out
 
         def show_preview(*_):
@@ -6437,7 +6485,7 @@ def gui():
                     extra.append("vol %d%%" % round(float(tr.get("vol", 100))))
                 if abs(float(tr.get("op", 100)) - 100) > 0.5:
                     extra.append("opacity %d%%" % round(float(tr.get("op", 100))))
-                for si, (key, lab, hi) in enumerate(((k_, l_, h_) for k_, l_, h_ in (("op", "Opa", 100), ("vol", "Vol", 200)) if k_ == "vol" or tr["kind"] == "v")):
+                for si, (key, lab, hi) in enumerate(((k_, l_, h_) for k_, l_, h_ in (("op", "Opa", 100), ("vol", "Vol", 200)) if (k_ == "vol" and tr["kind"] != "f") or (k_ == "op" and tr["kind"] == "v"))):
                     sy = ytop + 30 + si * 20
                     val = min(max(float(tr.get(key, 100)), 0.0), hi)
                     kx = SL0 + (SL1 - SL0) * val / hi
@@ -6446,7 +6494,7 @@ def gui():
                     head.create_line(SL0, sy, kx, sy, fill=GOLD, width=3)
                     head.create_oval(kx - 6, sy - 6, kx + 6, sy + 6, fill=GOLD, outline="")
                     head.create_text(HEAD_W - 6, sy, anchor="e", text="%d" % round(val), fill=FGT, font=f_small)
-                for bi, (key, off, on_t) in enumerate((("hide", "Hide", "Unhide"), ("mute", "Mute", "Unmute"))):
+                for bi, (key, off, on_t) in enumerate((("hide", "Hide", "Unhide"), ("mute", "Mute", "Unmute"))[:1 if tr["kind"] == "f" else 2]):
                     bx = 8 + bi * 74
                     on = bool(tr.get(key))
                     head.create_rectangle(bx, ytop + h - 26, bx + 68, ytop + h - 4, fill="#b3402e" if on else "#3a3a3a", outline="", tags=f"tg{i}")
@@ -6458,7 +6506,7 @@ def gui():
                     xa, xb = x_of(c["pos"]), x_of(c["pos"] + c["dur"])
                     if xb < x0v - 5 or xa > x1v + 5:
                         continue
-                    col = C_A if c["media"] == "a" else (C_I if c["media"] == "i" else C_V)
+                    col = C_F if c["media"] == "f" else (C_A if c["media"] == "a" else (C_I if c["media"] == "i" else C_V))
                     selected = P["sel"] is not None and c["id"] in {x["id"] for x in tl_group(P["p"], P["sel"])}
                     cv.create_rectangle(xa, ytop + 1, xb, ytop + h - 1, fill=col, outline=C_SEL if selected else "#0d0d0d", width=3 if selected else 1, tags=f"c{c['id']}")
                     if c["media"] == "v":
@@ -6481,7 +6529,7 @@ def gui():
                                     amp = min(1.0, float(pk[i0]) * float(c.get("vol", 100)) / 100.0) * (h / 2 - 10)
                                     cv.create_line(xx, mid_y - amp, xx, mid_y + amp, fill="#e5d4ff", tags=f"c{c['id']}")
                                 xx += 2
-                    label = Path(c["src"]).name
+                    label = ("\u2728 " + next((sh for n_, sh in fx_cards(c["fx"]) if n_ == c["fxn"]), c["fxn"])) if c["media"] == "f" else Path(c["src"]).name
                     cv.create_rectangle(xa + 1, ytop + 1, min(xb - 1, xa + 8 + f_small.measure(label)), ytop + 17, fill="#000000", stipple="gray50", outline="", tags=f"c{c['id']}")
                     cv.create_text(xa + 4, ytop + 2, anchor="nw", text=label, fill=C_TXT, font=f_small, tags=f"c{c['id']}")
                     if selected:
@@ -6495,6 +6543,8 @@ def gui():
         def changed():
             for tr in P["p"]["tracks"]:
                 for c in tr["clips"]:
+                    if c["media"] == "f":
+                        continue
                     need_proxy(c)
                     if c["src"] not in P["pool"]:
                         P["pool"].append(c["src"])
@@ -6646,7 +6696,7 @@ def gui():
                 if ytop <= ey < ytop + h:
                     tr = P["p"]["tracks"][i]
                     rel = ey - ytop
-                    for si, key in enumerate(("op", "vol") if tr["kind"] == "v" else ("vol",)):
+                    for si, key in enumerate(("op", "vol") if tr["kind"] == "v" else (() if tr["kind"] == "f" else ("vol",))):
                         sy = 30 + si * 20
                         if abs(rel - sy) <= 9 and SL0 - 8 <= e.x <= SL1 + 8:
                             snapshot()
@@ -6657,6 +6707,8 @@ def gui():
                     if h - 26 <= rel <= h - 4 and 8 <= e.x <= 150:
                         snapshot()
                         key = "hide" if e.x < 78 else "mute"
+                        if tr["kind"] == "f" and key == "mute":
+                            return
                         tr[key] = not tr.get(key)
                         changed()
                     elif rel <= 24 and e.x >= HEAD_W - 28 and not tr["clips"] and sum(1 for t_ in P["p"]["tracks"] if t_["kind"] == tr["kind"]) > 1:
@@ -6688,11 +6740,15 @@ def gui():
 
         # ---- the media pool on the left (like CapCut): import files, then click + or drag them onto the timeline
         MROW = 74
-        imp_row = ttk.Frame(media)
+        tabs = tk.Frame(media, bg=pl["bg"])
+        tabs.pack(fill="x", pady=(0, 6))
+        mpane = ttk.Frame(media)
+        fpane = ttk.Frame(media)
+        imp_row = ttk.Frame(mpane)
         imp_row.pack(fill="x")
-        mlist = tk.Canvas(media, width=270, bg=C_BG, highlightthickness=0)
+        mlist = tk.Canvas(mpane, width=270, bg=C_BG, highlightthickness=0)
         mlist.pack(fill="both", expand=True, pady=(6, 0))
-        ttk.Label(media, text="Double-click or drag a file onto a track.", style="Muted.TLabel", wraplength=270).pack(fill="x", pady=(4, 0))
+        ttk.Label(mpane, text="Double-click or drag a file onto a track.", style="Muted.TLabel", wraplength=270).pack(fill="x", pady=(4, 0))
 
         def pool_add(paths):
             for f in paths:
@@ -6821,6 +6877,168 @@ def gui():
 
         flat_btn(imp_row, "Import...", import_files, "gold", font=f_head, bgkey="bg").pack(side="left")
         flat_btn(imp_row, "Remove", lambda: remove_from_pool(P["msel"]), bgkey="bg").pack(side="left", padx=(8, 0))
+
+        # ---- the Effects tab (like CapCut): cards for every colour and effect tool; double-click or drag one onto an Effects track
+        FCATS = (("looks", "Looks"), ("grade", "Colour"), ("stylise", "Stylise"), ("fixups", "Fix-ups"))
+        FW, FH, FCW, FCH = 128, 72, 134, 104
+        P.update(fcat="looks", fth={}, fsel=None, fdrag=None, fbusy=False, fsample=None, fkey=None, tab="m", fxafter=None)
+        fcat_row = tk.Frame(fpane, bg=pl["bg"])
+        fcat_row.pack(fill="x")
+        fcv = tk.Canvas(fpane, width=270, bg=C_BG, highlightthickness=0)
+        fcv.pack(fill="both", expand=True, pady=(6, 0))
+        ttk.Label(fpane, text="Double-click a card to add it at the playhead, or drag it onto an Effects track. Drag its ends to stretch it.", style="Muted.TLabel", wraplength=270).pack(fill="x", pady=(4, 0))
+
+        def fx_sample():
+            import numpy as np
+            import cv2
+            first = next((c for t_ in P["p"]["tracks"] for c in t_["clips"] if c["media"] in ("v", "i")), None)
+            key = (first["src"], round(P["t"], 1)) if first else None
+            if P["fsample"] is not None and P["fkey"] == key:
+                return P["fsample"]
+            P["fth"].clear()
+            P["fkey"] = key
+            arr = None
+            if first is not None:
+                try:
+                    arr = compose(P["t"], FW, FH, fx=False)
+                except (ImportError, ValueError, KeyError, tk.TclError):
+                    arr = None
+            if arr is None or not arr.any():
+                hsv = np.zeros((FH, FW, 3), np.uint8)
+                hsv[..., 0] = np.linspace(0, 179, FW, dtype=np.uint8)[None, :]
+                hsv[..., 1] = 210
+                hsv[..., 2] = np.linspace(255, 80, FH, dtype=np.uint8)[:, None]
+                arr = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+                cv2.circle(arr, (FW // 2, FH // 2), 18, (235, 235, 235), -1)
+                cv2.rectangle(arr, (8, 8), (40, 30), (30, 30, 30), -1)
+            arr = np.ascontiguousarray(arr)
+            P["fsample"] = (arr.shape[1], arr.shape[0], arr.tobytes())
+            return P["fsample"]
+
+        def fdraw(*_):
+            if not win.winfo_exists():
+                return
+            fcv.delete("all")
+            cards = fx_cards(P["fcat"])
+            for i, (n, sh) in enumerate(cards):
+                x, y = (i % 2) * FCW + 2, (i // 2) * FCH + 2
+                sel = P["fsel"] == (P["fcat"], n)
+                fcv.create_rectangle(x, y, x + FCW - 4, y + FCH - 4, fill=pl["side_sel"] if sel else C_ROW, outline=GOLD if sel else "", width=2)
+                im = P["fth"].get((P["fcat"], n))
+                if im:
+                    fcv.create_image(x + 2, y + 2, image=im, anchor="nw")
+                else:
+                    fcv.create_rectangle(x + 2, y + 2, x + FW + 2, y + FH + 2, fill="#333333", outline="")
+                    fcv.create_text(x + FW // 2 + 2, y + FH // 2 + 2, text="...", fill=C_TXT, font=f_small)
+                fcv.create_text(x + 5, y + FH + 6, anchor="nw", text=(sh if len(sh) <= 20 else sh[:18] + ".."), fill=FGT, font=f_small)
+            fcv.configure(scrollregion=(0, 0, 270, max(((len(cards) + 1) // 2) * FCH, 10)))
+
+        def fx_thumbs():
+            tool = P["fcat"]
+            todo = [n for n, _ in fx_cards(tool) if (tool, n) not in P["fth"]]
+            if not todo or P["fbusy"]:
+                return
+            try:
+                smp = fx_sample()
+            except ImportError:
+                return
+            P["fbusy"] = True
+
+            def work():
+                for n in todo:
+                    res = fx_apply_frame(smp[2], smp[0], smp[1], tool, n)
+
+                    def put(n=n, res=res):
+                        try:
+                            import cv2
+                            import numpy as np
+                            w2, h2 = smp[0] // 2 * 2, smp[1] // 2 * 2
+                            if res is None or (tool, n) in P["fth"]:
+                                P["fth"].setdefault((tool, n), None)
+                            else:
+                                P["fth"][(tool, n)] = tk.PhotoImage(data=zp_ppm(cv2, np.frombuffer(res, np.uint8).reshape(h2, w2, 3), FW, FH))
+                            if P["fcat"] == tool:
+                                fdraw()
+                        except (tk.TclError, ImportError, ValueError):
+                            pass
+                    q.put(("call", put))
+                q.put(("call", lambda: P.update(fbusy=False)))
+            threading.Thread(target=work, daemon=True).start()
+
+        def set_cat(cat):
+            P["fcat"] = cat
+            for w_ in fcat_row.winfo_children():
+                w_.destroy()
+            for i, (cid, lab) in enumerate(FCATS):
+                flat_btn(fcat_row, lab, lambda c_=cid: set_cat(c_), "gold" if cid == cat else "ghost", font=f_small, bgkey="bg").grid(row=i // 2, column=i % 2, padx=(0, 6), pady=(0, 4), sticky="w")
+            fcv.yview_moveto(0)
+            fdraw()
+            fx_thumbs()
+
+        def show_tab(name):
+            P["tab"] = name
+            for w_ in tabs.winfo_children():
+                w_.destroy()
+            flat_btn(tabs, "Media", lambda: show_tab("m"), "gold" if name == "m" else "ghost", bgkey="bg").pack(side="left")
+            flat_btn(tabs, "Effects", lambda: show_tab("f"), "gold" if name == "f" else "ghost", bgkey="bg").pack(side="left", padx=(6, 0))
+            mpane.pack_forget()
+            fpane.pack_forget()
+            if name == "m":
+                mpane.pack(fill="both", expand=True)
+            else:
+                fpane.pack(fill="both", expand=True)
+                set_cat(P["fcat"])
+
+        def f_at(x, y):
+            col, row = int(x // FCW), int(fcv.canvasy(y) // FCH)
+            cards = fx_cards(P["fcat"])
+            i = row * 2 + col
+            return cards[i][0] if 0 <= col < 2 and 0 <= i < len(cards) else None
+
+        def add_fx(tool, name, pos=None, track=None):
+            snapshot()
+            c = tl_add_fx(P["p"], tool, name, P["t"] if pos is None else pos, track=track)
+            if c is None:
+                P["undo"].pop()
+                return
+            P["sel"] = c["id"]
+            ti_, _ = tl_find(P["p"], c["id"])
+            P["tsel"] = P["p"]["tracks"][ti_]["name"]
+            changed()
+
+        def f_press(e):
+            n = f_at(e.x, e.y)
+            P["fsel"] = (P["fcat"], n) if n else None
+            P["fdrag"] = (P["fcat"], n) if n else None
+            fdraw()
+
+        def f_release(e):
+            d, P["fdrag"] = P["fdrag"], None
+            if not d:
+                return
+            try:
+                px_, py_ = win.winfo_pointerxy()
+                lx, ly = px_ - cv.winfo_rootx(), py_ - cv.winfo_rooty()
+                over = 0 <= lx < cv.winfo_width() and -RULER_H <= ly < cv.winfo_height()
+            except tk.TclError:
+                over = False
+            if over:
+                x, y = cv.canvasx(lx), cv.canvasy(ly)
+                tgt = None
+                for i, ytop, h in rows()[0]:
+                    if ytop <= y < ytop + h and P["p"]["tracks"][i]["kind"] == "f":
+                        tgt = P["p"]["tracks"][i]
+                add_fx(d[0], d[1], pos=t_of(x), track=tgt)
+
+        def f_double(e):
+            n = f_at(e.x, e.y)
+            if n:
+                add_fx(P["fcat"], n)
+        fcv.bind("<ButtonPress-1>", f_press)
+        fcv.bind("<ButtonRelease-1>", f_release)
+        fcv.bind("<Double-Button-1>", f_double)
+        fcv.bind("<Enter>", lambda e: fcv.focus_set())
+        fcv.bind("<MouseWheel>", lambda e: (fcv.yview_scroll(-2 if e.delta > 0 else 2, "units"), fdraw()))
 
         def add_files():
             fs = filedialog.askopenfilenames(parent=win, title="Add video, photo or audio files",
@@ -6955,7 +7173,7 @@ def gui():
                 if not full:
                     t0 = min(P["t"], max(0.0, tl_end(p) - 1.0))
                     p = tl_window(p, t0, 10.0)
-                infos = {c["src"]: info(c["src"]) for t_ in p["tracks"] for c in t_["clips"]}
+                infos = {c["src"]: info(c["src"]) for t_ in p["tracks"] for c in t_["clips"] if c["media"] != "f"}
                 args, fg, total, has_a = tl_graph(p, infos, (W, H))
             except ValueError:
                 messagebox.showinfo(APP, "There is no picture at the red line to play. Move the red line over a clip first.", parent=win)
@@ -7091,7 +7309,8 @@ def gui():
         canvas_var = tk.StringVar(value=TL_CANVAS[0])
         flat_btn(top, "Add clips...", add_files, bgkey="bg").pack(side="left")
         flat_btn(top, "+ Video track", lambda: add_track("v"), bgkey="bg").pack(side="left", padx=(6, 0))
-        flat_btn(top, "+ Audio track", lambda: add_track("a"), bgkey="bg").pack(side="left", padx=(6, 12))
+        flat_btn(top, "+ Audio track", lambda: add_track("a"), bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(top, "+ Effects track", lambda: add_track("f"), bgkey="bg").pack(side="left", padx=(6, 12))
         flat_btn(top2, "Split (S)", split, bgkey="bg").pack(side="left")
         flat_btn(top2, "Cut left (Q)", lambda: cut_side("l"), bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top2, "Cut right (W)", lambda: cut_side("r"), bgkey="bg").pack(side="left", padx=(6, 0))
@@ -7141,6 +7360,45 @@ def gui():
         unl_btn.grid(row=r_, column=0, columnspan=2, sticky="w", pady=(6, 0))
         r_ += 1
         ttk.Label(props, text="Press Enter after typing a number.", style="Muted.TLabel", wraplength=225).grid(row=r_, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        fxbox = ttk.Frame(props)
+        fxbox.grid(row=60, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        fxs, fxl = {}, {}
+        colour_var = tk.StringVar(value="Red")
+
+        def fx_slide(key, val):
+            c = sel_clip()
+            if P["busy"] or c is None or c["media"] != "f":
+                return
+            c[key] = round(float(val), 1)
+            fxl[key].configure(text="%d" % round(float(val)))
+            P["pvkey"] = None
+            if P["fxafter"]:
+                win.after_cancel(P["fxafter"])
+            P["fxafter"] = win.after(200, show_preview)
+
+        def fx_colour(*_):
+            c = sel_clip()
+            if P["busy"] or c is None or c["media"] != "f":
+                return
+            snapshot()
+            c["colour"] = colour_var.get()
+            changed()
+        ttk.Label(fxbox, text="Effect settings", style="Muted.TLabel").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
+        for ri, (key, lab) in enumerate((("amt", "Strength"), ("amt2", "Extra"))):
+            fxl[key] = ttk.Label(fxbox, text="50", width=4)
+            fxs[key] = (ttk.Label(fxbox, text=lab), ttk.Scale(fxbox, from_=0, to=100, orient="horizontal", length=120, command=lambda v, k=key: fx_slide(k, v)))
+            fxs[key][0].grid(row=ri + 1, column=0, sticky="w", pady=2)
+            fxs[key][1].grid(row=ri + 1, column=1, sticky="ew", padx=4)
+            fxl[key].grid(row=ri + 1, column=2, sticky="e")
+            fxs[key][1].bind("<ButtonPress-1>", lambda e: snapshot())
+            fxs[key][1].bind("<ButtonRelease-1>", lambda e: changed())
+        fx_col_lab = ttk.Label(fxbox, text="Colour")
+        fx_col = ttk.Combobox(fxbox, textvariable=colour_var, values=list(FX_COLOURS), state="readonly", width=9)
+        fx_col_lab.grid(row=3, column=0, sticky="w", pady=2)
+        fx_col.grid(row=3, column=1, columnspan=2, sticky="w", padx=4)
+        fx_col.bind("<<ComboboxSelected>>", fx_colour)
+        fxbox.grid_remove()
 
         tv_ = {k: tk.StringVar() for k in ("vol", "op")}
         tname = ttk.Label(tbar, text="Track: click a track name", width=20)
@@ -7226,11 +7484,33 @@ def gui():
             c = sel_clip()
             P["busy"] = True
             try:
+                if c is None or c["media"] == "f":
+                    fxbox.grid_remove()
                 if c is None:
                     pname.configure(text="Nothing selected")
                     for k, (a_, b_) in pf.items():
                         pv[k].set("")
                         b_.state(["disabled"])
+                    own_cb.state(["disabled"])
+                    unl_btn.state(["disabled"])
+                    return
+                if c["media"] == "f":
+                    pname.configure(text="Effect: " + c["fxn"])
+                    fxbox.grid()
+                    uses2 = "2nd" in c["fxn"]
+                    for key, val in (("amt", c.get("amt", 50)), ("amt2", c.get("amt2", 50))):
+                        fxs[key][1].set(float(val))
+                        fxl[key].configure(text="%d" % round(float(val)))
+                    for w_ in fxs["amt2"] + (fxl["amt2"],):
+                        (w_.grid if uses2 else w_.grid_remove)()
+                    uses_c = c["fxn"].startswith("Keep one colour")
+                    colour_var.set(c.get("colour") or "Red")
+                    for w_ in (fx_col_lab, fx_col):
+                        (w_.grid if uses_c else w_.grid_remove)()
+                    for k, (a_, b_) in pf.items():
+                        b_.state(["!disabled"] if k in ("pos", "dur") else ["disabled"])
+                        v = c.get(k, 0) if k in ("pos", "dur") else ""
+                        pv[k].set(("%.2f" % float(v)).rstrip("0").rstrip(".") if v != "" else "")
                     own_cb.state(["disabled"])
                     unl_btn.state(["disabled"])
                     return
@@ -7296,6 +7576,7 @@ def gui():
         win.bind("<Control-z>", undo)
         win.bind("<Control-y>", redo)
         win.bind("<Control-Z>", redo)
+        show_tab("m")
         changed()
         win.after(200, show_preview)
         # Start with the file(s) chosen in the main window; if none were chosen, ask for them now.
@@ -11516,6 +11797,8 @@ def selftest():
                         c_.update(sc=30, x=30, y=-30, fi=0.3, fo=0.3, dur=2.0)
                     if c_["media"] == "a" and not c_.get("g"):
                         c_.update(vol=60, fi=0.2, fo=0.2)
+            tl_add_fx(tp, "grade", FX["grade"][0][0], 0.5, 1.5)  # a colour effect on an Effects track
+            tl_add_fx(tp, "looks", "Film grain", 1.0, 1.5)  # overlaps the first, so it gets its own effects track
             raw["project"] = json.dumps(tp)
         if spec["id"] == "blur":  # the default (whole picture, box) is the plain ffmpeg path; test the shapes path with times too
             raw["kind"], raw["shapes"] = "Frosted glass", "R 10 10 40 40 @ 0.5-1.5; E 50 40 30 40; P 5,60 40,60 20,95 @ 1-"
