@@ -1494,7 +1494,8 @@ def tl_graph(p, infos, canvas):
                 continue
             a_ = min(100, max(0, float(c.get("amt", ent[1])))) / 100.0
             b_ = min(100, max(0, float(c.get("amt2", ent[2])))) / 100.0
-            kw = {"p": "min(max((t-%.3f)/%.3f,0),1)" % (c["pos"], c["dur"])} if c.get("fx") == "motion" else {}
+            kw = {"p": "min(max((t-%.3f)/%.3f,0),1)" % (c["pos"], c["dur"]), "zx": min(max(float(c.get("zx", 50)), 0), 100) / 100.0,
+                  "zy": min(max(float(c.get("zy", 50)), 0), 100) / 100.0} if c.get("fx") == "motion" else {}
             g = ent[3](a_, b_, W, H, str(c.get("colour") or "Red"), **kw).replace("{i}", f"[fxi{fxn}]").replace("{o}", f"[fxo{fxn}]")
             g = re.sub(r"\[([A-Za-z]\w*)\](?!_)", lambda m_: m_.group(0) if m_.group(1).startswith(("fxi", "fxo")) else f"[{m_.group(1)}_x{fxn}]", g)
             fc.append(f"[{cur}]split=2[fxb{fxn}][fxi{fxn}]")
@@ -1618,7 +1619,7 @@ def tl_add_fx(p, tool, name, pos, dur=3.0, track=None):
     if tr is None:
         tr = tl_add_track(p, "f")
     c = {"id": tl_id(p), "g": 0, "src": "", "media": "f", "in": 0.0, "dur": float(dur), "sd": 0.0, "pos": pos, "vol": 100, "vm": False,
-         "fi": 0.0, "fo": 0.0, "x": 0.0, "y": 0.0, "sc": 100, "fx": tool, "fxn": name, "amt": ent[1], "amt2": ent[2], "colour": "Red"}
+         "fi": 0.0, "fo": 0.0, "x": 0.0, "y": 0.0, "sc": 100, "fx": tool, "fxn": name, "amt": ent[1], "amt2": ent[2], "colour": "Red", "zx": 50.0, "zy": 50.0}
     tr["clips"].append(c)
     return c
 
@@ -2078,9 +2079,13 @@ def _keepcolour(a, b, w, h, tg):
 
 def _zoomfx(zin):
     """Slow zoom in / out over the length of the clip on the Timeline. p is the progress 0..1 as an ffmpeg expression (stretch the clip = slower zoom)."""
-    def f(a, b, w, h, tg, p="0.5"):
-        z = "(1+%.3f*%s)" % (0.6 * a, p if zin else "(1-%s)" % p)
-        return ("{i}scale=w='2*trunc(iw*%s/2)':h='2*trunc(ih*%s/2)':eval=frame:flags=bilinear,crop=%d:%d:(iw-%d)/2:(ih-%d)/2{o}" % (z, z, w, h, w, h))
+    def f(a, b, w, h, tg, p="0.5", zx=0.5, zy=0.5):
+        q = p if zin else "(1-%s)" % p
+        z = "(1+%.3f*%s)" % (1.5 * a, q)
+        # the view moves from the middle of the picture towards the chosen spot (zx, zy = 0..1) as it zooms, and never leaves the picture
+        cx = "max(0,min(iw-ow,iw*(0.5+(%.4f-0.5)*%s)-ow/2))" % (zx, q)
+        cy = "max(0,min(ih-oh,ih*(0.5+(%.4f-0.5)*%s)-oh/2))" % (zy, q)
+        return ("{i}scale=w='2*trunc(iw*%s/2)':h='2*trunc(ih*%s/2)':eval=frame:flags=bilinear,crop=%d:%d:x='%s':y='%s'{o}" % (z, z, w, h, cx, cy))
     return f
 
 
@@ -2225,7 +2230,7 @@ def logo_times(area, start, end, dur):
     return out
 
 
-def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red", prog=0.7):
+def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red", prog=0.7, zx=50, zy=50):
     """Run ONE picture (raw BGR bytes, w x h) through a colour/effect tool with ffmpeg. -> raw BGR bytes of the same size (w and h are made even), or None."""
     ent = next((e for e in FX.get(tool, []) if e[0] == name and e[3] is not None), None)
     if ent is None:
@@ -2238,7 +2243,7 @@ def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red", pro
         raw = np.frombuffer(raw, np.uint8).reshape(h, w, 3)[:h2, :w2].tobytes()
     a = min(100, max(0, float(ent[1] if amt is None else amt))) / 100.0
     b = min(100, max(0, float(ent[2] if amt2 is None else amt2))) / 100.0
-    g = (ent[3](a, b, w2, h2, str(colour or "Red"), p="%.3f" % min(max(prog, 0.0), 1.0)) if tool == "motion" else ent[3](a, b, w2, h2, str(colour or "Red"))).replace("{i}", "[0:v]").replace("{o}", "[fxout]")
+    g = (ent[3](a, b, w2, h2, str(colour or "Red"), p="%.3f" % min(max(prog, 0.0), 1.0), zx=zx / 100.0, zy=zy / 100.0) if tool == "motion" else ent[3](a, b, w2, h2, str(colour or "Red"))).replace("{i}", "[0:v]").replace("{o}", "[fxout]")
     try:
         r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w2}x{h2}", "-framerate", "30",
                             "-i", "-", "-filter_complex", g, "-map", "[fxout]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
@@ -6441,7 +6446,7 @@ def gui():
                 for tr in reversed([t_ for t_ in P["p"]["tracks"] if t_["kind"] == "f" and not t_.get("hide")]):
                     for c in tr["clips"]:
                         if c["pos"] <= t < c["pos"] + c["dur"]:
-                            res = fx_apply_frame(out.tobytes(), pw, ph, c["fx"], c["fxn"], c.get("amt"), c.get("amt2"), c.get("colour"), prog=(t - c["pos"]) / max(c["dur"], 0.1))
+                            res = fx_apply_frame(out.tobytes(), pw, ph, c["fx"], c["fxn"], c.get("amt"), c.get("amt2"), c.get("colour"), prog=(t - c["pos"]) / max(c["dur"], 0.1), zx=float(c.get("zx", 50)), zy=float(c.get("zy", 50)))
                             if res is not None:
                                 w2, h2 = pw // 2 * 2, ph // 2 * 2
                                 out[:h2, :w2] = np.frombuffer(res, np.uint8).reshape(h2, w2, 3)
@@ -6451,15 +6456,38 @@ def gui():
             try:
                 import cv2
                 t = P["t"]
-                key = (round(t, 3), json.dumps(P["p"]["tracks"], sort_keys=True)[:20000], canvas_var.get(), sum(len(px.frames) for px in P["px"].values()))
+                key = (round(t, 3), json.dumps(P["p"]["tracks"], sort_keys=True)[:20000], canvas_var.get(), sum(len(px.frames) for px in P["px"].values()), P["sel"])
                 if key == P["pvkey"]:
                     return
                 P["pvkey"] = key
                 mw, mh = max(200, stage.winfo_width() - 8), max(120, stage.winfo_height() - 8)
-                P["pv"] = tk.PhotoImage(data=zp_ppm(cv2, compose(t, mw, mh), mw, mh))
+                arr = compose(t, mw, mh)
+                sc_ = sel_clip()
+                if sc_ is not None and sc_["media"] == "f" and sc_.get("fx") == "motion" and not (sc_["pos"] <= t < sc_["pos"] + sc_["dur"]):
+                    ph_, pw_ = arr.shape[:2]  # the green ring: where this zoom goes to (visible while the red line is outside the zoom)
+                    fx_, fy_ = int(pw_ * float(sc_.get("zx", 50)) / 100), int(ph_ * float(sc_.get("zy", 50)) / 100)
+                    cv2.circle(arr, (fx_, fy_), max(10, ph_ // 12), (60, 220, 60), 3)
+                    cv2.line(arr, (fx_ - 6, fy_), (fx_ + 6, fy_), (60, 220, 60), 2)
+                    cv2.line(arr, (fx_, fy_ - 6), (fx_, fy_ + 6), (60, 220, 60), 2)
+                P["pv"] = tk.PhotoImage(data=zp_ppm(cv2, arr, mw, mh))
                 pic.configure(image=P["pv"])
             except (tk.TclError, ImportError, ValueError, KeyError) as e:
                 write_log(f"timeline preview: {e!r}")
+
+        def pic_click(e):
+            c = sel_clip()
+            if c is None or c["media"] != "f" or c.get("fx") != "motion" or P["pv"] is None:
+                return
+            iw_, ih_ = P["pv"].width(), P["pv"].height()
+            x_ = (e.x - (pic.winfo_width() - iw_) / 2) / float(max(iw_, 1))
+            y_ = (e.y - (pic.winfo_height() - ih_) / 2) / float(max(ih_, 1))
+            if not (0 <= x_ <= 1 and 0 <= y_ <= 1):
+                return
+            snapshot()
+            c["zx"], c["zy"] = round(x_ * 100, 1), round(y_ * 100, 1)
+            P["pvkey"] = None
+            changed()
+        pic.bind("<Button-1>", pic_click)
 
         # ---- drawing the timeline
         def rows():
@@ -7445,14 +7473,16 @@ def gui():
             c["colour"] = colour_var.get()
             changed()
         ttk.Label(fxbox, text="Effect settings", style="Muted.TLabel").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
-        for ri, (key, lab) in enumerate((("amt", "Strength"), ("amt2", "Extra"))):
+        for ri, (key, lab) in enumerate((("amt", "Strength"), ("amt2", "Extra"), ("zx", "Zoom to: across"), ("zy", "Zoom to: down"))):
             fxl[key] = ttk.Label(fxbox, text="50", width=4)
             fxs[key] = (ttk.Label(fxbox, text=lab), ttk.Scale(fxbox, from_=0, to=100, orient="horizontal", length=120, command=lambda v, k=key: fx_slide(k, v)))
-            fxs[key][0].grid(row=ri + 1, column=0, sticky="w", pady=2)
-            fxs[key][1].grid(row=ri + 1, column=1, sticky="ew", padx=4)
-            fxl[key].grid(row=ri + 1, column=2, sticky="e")
+            fxs[key][0].grid(row=ri + 1 if ri < 2 else ri + 2, column=0, sticky="w", pady=2)
+            fxs[key][1].grid(row=ri + 1 if ri < 2 else ri + 2, column=1, sticky="ew", padx=4)
+            fxl[key].grid(row=ri + 1 if ri < 2 else ri + 2, column=2, sticky="e")
             fxs[key][1].bind("<ButtonPress-1>", lambda e: snapshot())
             fxs[key][1].bind("<ButtonRelease-1>", lambda e: changed())
+        zoom_hint = ttk.Label(fxbox, text="Click the picture to choose where it zooms to (the green ring).", style="Muted.TLabel", wraplength=225)
+        zoom_hint.grid(row=4, column=0, columnspan=3, sticky="w", pady=(2, 0))
         fx_col_lab = ttk.Label(fxbox, text="Colour")
         fx_col = ttk.Combobox(fxbox, textvariable=colour_var, values=list(FX_COLOURS), state="readonly", width=9)
         fx_col_lab.grid(row=3, column=0, sticky="w", pady=2)
@@ -7564,11 +7594,13 @@ def gui():
                     pname.configure(text="Effect: " + c["fxn"])
                     fxbox.grid()
                     uses2 = "2nd" in c["fxn"]
-                    for key, val in (("amt", c.get("amt", 50)), ("amt2", c.get("amt2", 50))):
+                    for key, val in (("amt", c.get("amt", 50)), ("amt2", c.get("amt2", 50)), ("zx", c.get("zx", 50)), ("zy", c.get("zy", 50))):
                         fxs[key][1].set(float(val))
                         fxl[key].configure(text="%d" % round(float(val)))
                     for w_ in fxs["amt2"] + (fxl["amt2"],):
                         (w_.grid if uses2 else w_.grid_remove)()
+                    for w_ in fxs["zx"] + fxs["zy"] + (fxl["zx"], fxl["zy"], zoom_hint):
+                        (w_.grid if c.get("fx") == "motion" else w_.grid_remove)()
                     uses_c = c["fxn"].startswith("Keep one colour")
                     colour_var.set(c.get("colour") or "Red")
                     for w_ in (fx_col_lab, fx_col):
