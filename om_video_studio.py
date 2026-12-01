@@ -6045,8 +6045,8 @@ def gui():
         props = ttk.LabelFrame(mid, text="Selected clip", padding=8, width=250)
         props.grid(row=0, column=2, sticky="ns", padx=(4, 8), pady=4)
         props.grid_propagate(False)
-        bar = tk.Frame(win, bg=pl["bg"])
-        bar.pack(fill="x", padx=8, pady=(0, 4))
+        tbar = tk.Frame(win, bg=pl["bg"])
+        tbar.pack(fill="x", padx=8, pady=(0, 4))
         tl_frame = tk.Frame(win, bg=pl["bg"])
         tl_frame.pack(fill="x", padx=8, pady=(2, 8))
         head = tk.Canvas(tl_frame, width=HEAD_W, height=200, bg=C_BG, highlightthickness=0)
@@ -6062,8 +6062,37 @@ def gui():
         vs.grid(row=0, column=2, sticky="ns")
         cv.configure(xscrollcommand=hs.set, yscrollcommand=vs.set)
         tl_frame.columnconfigure(1, weight=1)
-        status = ttk.Label(win, text="Add clips with the buttons above, drag them to move, drag their ends to trim, press S to split.", style="Muted.TLabel")
-        status.pack(fill="x", padx=10, pady=(0, 6))
+        sbar = tk.Frame(win, bg=pl["bg"])
+        sbar.pack(fill="x", padx=10, pady=(0, 8))
+        status = ttk.Label(sbar, text="Add clips with the buttons above, drag them to move, drag their ends to trim, press S to split.", style="Muted.TLabel")
+        status.pack(side="left", fill="x", expand=True)
+        stop_btn = flat_btn(sbar, "Stop export", lambda: (cancel.set(), status.configure(text="Stopping the export...")), bgkey="bg")
+        xbar = ttk.Progressbar(sbar, orient="horizontal", length=260, mode="determinate", maximum=1000)
+        xpct = ttk.Label(sbar, text="", style="Muted.TLabel", width=6)
+        P["xwas"] = False
+
+        def watch_export():
+            if not win.winfo_exists():
+                return
+            running = bool(state.get("running")) and P.get("xmine", False)
+            if running:
+                if not P["xwas"]:
+                    xpct.pack(side="right")
+                    stop_btn.pack(side="right", padx=(8, 0))
+                    xbar.pack(side="right", padx=(8, 0))
+                    P["xwas"] = True
+                v = float(bar["value"])
+                xbar["value"] = v
+                xpct.configure(text="%d%%" % round(v / 10))
+            elif P["xwas"]:
+                P["xwas"] = False
+                P["xmine"] = False
+                for w_ in (xbar, xpct, stop_btn):
+                    w_.pack_forget()
+                st_ = status_var.get()
+                status.configure(text=st_ + (". Saved in: " + state["outdir"] if state.get("outdir") and "ok" in st_ and "0 ok" not in st_ else ""))
+            win.after(250, watch_export)
+        win.after(250, watch_export)
 
         # ---- helpers
         def info(src):
@@ -6766,8 +6795,9 @@ def gui():
                 return
             p["canvas"] = canvas_var.get()
             outdir = out_var.get().strip() or None
+            P["xmine"] = True
             start(spec, ([first["src"]], {"project": json.dumps(p), "canvas": canvas_var.get()}, outdir))
-            status.configure(text="Exporting... watch the progress bar in the main window. The result is saved next to the first clip (or in your output folder).")
+            status.configure(text="Exporting... you can keep editing; Stop export cancels it.")
 
         # ---- the toolbar
         canvas_var = tk.StringVar(value=TL_CANVAS[0])
@@ -6787,14 +6817,14 @@ def gui():
         flat_btn(top, "Export", export, "gold", bgkey="bg").pack(side="right")
         flat_btn(top, "Open...", open_project, bgkey="bg").pack(side="right", padx=(0, 6))
         flat_btn(top, "Save...", save_project, bgkey="bg").pack(side="right", padx=(0, 6))
-        play_btn = flat_btn(bar, "\u25B6  Play", toggle_play, bgkey="bg")
+        play_btn = flat_btn(tbar, "\u25B6  Play", toggle_play, bgkey="bg")
         play_btn.pack(side="left")
-        flat_btn(bar, "Play with sound (10 s)", play_sound, bgkey="bg").pack(side="left", padx=(6, 12))
-        tcur = ttk.Label(bar, text="0:00.0 / 0:00.0", style="Muted.TLabel", width=18)
+        flat_btn(tbar, "Play with sound (10 s)", play_sound, bgkey="bg").pack(side="left", padx=(6, 12))
+        tcur = ttk.Label(tbar, text="0:00.0 / 0:00.0", style="Muted.TLabel", width=18)
         tcur.pack(side="left")
-        flat_btn(bar, "Zoom +", lambda: zoom(1.4), bgkey="bg").pack(side="right")
-        flat_btn(bar, "Zoom -", lambda: zoom(1 / 1.4), bgkey="bg").pack(side="right", padx=(0, 6))
-        flat_btn(bar, "Fit", zoom_fit, bgkey="bg").pack(side="right", padx=(0, 6))
+        flat_btn(tbar, "Zoom +", lambda: zoom(1.4), bgkey="bg").pack(side="right")
+        flat_btn(tbar, "Zoom -", lambda: zoom(1 / 1.4), bgkey="bg").pack(side="right", padx=(0, 6))
+        flat_btn(tbar, "Fit", zoom_fit, bgkey="bg").pack(side="right", padx=(0, 6))
 
         # ---- the properties of the selected clip
         pv = {k: tk.StringVar() for k in ("pos", "dur", "vol", "fi", "fo", "x", "y", "sc")}
