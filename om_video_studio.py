@@ -6388,7 +6388,7 @@ def gui():
                 cv.create_polygon(mx - 6, 2, mx + 6, 2, mx + 6, 11, mx, 17, mx - 6, 11, fill=GOLD, outline="")
             for i, ytop, h in rws:
                 tr = P["p"]["tracks"][i]
-                cv.create_rectangle(0, ytop, x_of(end), ytop + h, fill=C_ROW, outline="")
+                cv.create_rectangle(0, ytop, max(x_of(end), x1v + 50), ytop + h, fill=C_ROW, outline="")
                 head.create_rectangle(0, ytop, HEAD_W, ytop + h, fill=C_ROW, outline="")
                 if P["tsel"] == tr["name"]:
                     head.create_rectangle(0, ytop, 4, ytop + h, fill=GOLD, outline="")
