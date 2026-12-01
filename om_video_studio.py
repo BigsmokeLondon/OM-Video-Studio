@@ -1645,7 +1645,7 @@ def tl_add(p, src, info, pos=None, track=None):
 
 def tl_snap(p, t, ignore, thresh, playhead=None):
     best, bd = t, thresh
-    pts = [0.0] + ([playhead] if playhead is not None else [])
+    pts = [0.0] + ([playhead] if playhead is not None else []) + [float(m_) for m_ in p.get("markers", [])]
     for tr in p["tracks"]:
         for c in tr["clips"]:
             if c["id"] not in ignore:
@@ -1749,6 +1749,31 @@ def tl_delete(p, cid):
         for tr in p["tracks"]:
             if x in tr["clips"]:
                 tr["clips"].remove(x)
+
+
+def tl_cut_side(p, t, side, only=None):
+    """Delete everything left ('l') or right ('r') of time t on the clip(s) under t (just the selected clip if only is given). Returns how many clips changed."""
+    done, n = set(), 0
+    for tr in p["tracks"]:
+        for c in list(tr["clips"]):
+            if c["id"] in done or (only is not None and c["id"] not in {x["id"] for x in tl_group(p, only)}):
+                continue
+            if c["pos"] + 0.05 < t < c["pos"] + c["dur"] - 0.05:
+                done |= {x["id"] for x in tl_group(p, c["id"])}
+                if tl_trim(p, c["id"], side, t):
+                    n += 1
+    return n
+
+
+def tl_mark(p, t):
+    """Add a marker at t, or remove the one that is already there. Returns 'added' or 'removed'."""
+    ms = [float(m_) for m_ in p.get("markers", [])]
+    near = [m_ for m_ in ms if abs(m_ - t) < 0.15]
+    if near:
+        p["markers"] = sorted(m_ for m_ in ms if m_ not in near)
+        return "removed"
+    p["markers"] = sorted(ms + [round(t, 3)])
+    return "added"
 
 
 @op("Combine", "timeline", "Timeline (multi-track video and audio editor)",
@@ -6098,7 +6123,9 @@ def gui():
         gold_line = tk.Frame(win, bg=GOLD, height=2)
         gold_line.pack(fill="x")
         top = tk.Frame(win, bg=pl["bg"])
-        top.pack(fill="x", padx=8, pady=8)
+        top.pack(fill="x", padx=8, pady=(8, 2))
+        top2 = tk.Frame(win, bg=pl["bg"])
+        top2.pack(fill="x", padx=8, pady=(0, 6))
         mid = ttk.Frame(win)
         pass
         mid.columnconfigure(1, weight=1)
@@ -6356,6 +6383,9 @@ def gui():
                 cv.create_line(x_of(t), RULER_H - 8, x_of(t), RULER_H, fill="#888")
                 cv.create_text(x_of(t) + 3, RULER_H - 10, text=clock(t), anchor="sw", fill=MUT, font=f_small)
                 t += step
+            for m_ in P["p"].get("markers", []):
+                mx = x_of(float(m_))
+                cv.create_polygon(mx - 6, 2, mx + 6, 2, mx + 6, 11, mx, 17, mx - 6, 11, fill=GOLD, outline="")
             for i, ytop, h in rws:
                 tr = P["p"]["tracks"][i]
                 cv.create_rectangle(0, ytop, x_of(end), ytop + h, fill=C_ROW, outline="")
@@ -6464,7 +6494,8 @@ def gui():
             x, y = cv.canvasx(e.x), cv.canvasy(e.y)
             if y < RULER_H:
                 P["drag"] = {"mode": "scrub"}
-                set_time(t_of(x))
+                hit = [m_ for m_ in P["p"].get("markers", []) if abs(x_of(float(m_)) - x) <= 7]
+                set_time(float(hit[0]) if hit else t_of(x))
                 return
             ti, c = clip_at(x, y)
             if c is None:
@@ -6666,8 +6697,9 @@ def gui():
                 else:
                     mlist.create_rectangle(6, y + 8, 102, y + 64, fill=C_A if Path(f).suffix.lower() in AUDIO_EXT else "#333333", outline="")
                     mlist.create_text(54, y + 36, text="audio" if Path(f).suffix.lower() in AUDIO_EXT else "...", fill=C_TXT, font=f_small)
+                mlist.create_text(262, y + 14, text="\u2715", fill=MUT, font=f_small)
                 nm = Path(f).name
-                mlist.create_text(110, y + 10, anchor="nw", text=(nm if len(nm) < 34 else nm[:31] + "..."), fill=FGT, font=f_small, width=156)
+                mlist.create_text(110, y + 10, anchor="nw", text=(nm if len(nm) < 34 else nm[:31] + "..."), fill=FGT, font=f_small, width=136)
                 d = info(f).get("dur") or 0
                 mlist.create_text(110, y + 54, anchor="nw", text=(clock(d) if d else "picture"), fill="#aaaaaa", font=f_small)
             mlist.configure(scrollregion=(0, 0, 270, max(len(P["pool"]) * MROW, 10)))
@@ -6688,8 +6720,27 @@ def gui():
             if len(P["undo"]) == 1:
                 zoom_fit()
 
+        def remove_from_pool(f):
+            if not f or f not in P["pool"]:
+                return
+            used = [c for t_ in P["p"]["tracks"] for c in t_["clips"] if c["src"] == f]
+            if used:
+                if not messagebox.askyesno(APP, "This file is used on the timeline. Remove it from the timeline as well?", parent=win):
+                    return
+                snapshot()
+                for c in used:
+                    tl_delete(P["p"], c["id"])
+                P["sel"] = None
+            P["pool"].remove(f)
+            P["mth"].pop(f, None)
+            P["msel"] = None
+            changed()
+
         def m_press(e):
             f = m_at(e.y)
+            if f and e.x >= 246 and (mlist.canvasy(e.y) % MROW) < 30:
+                remove_from_pool(f)
+                return
             P["msel"] = f
             P["mdrag"] = f
             mdraw()
@@ -6720,6 +6771,8 @@ def gui():
         mlist.bind("<ButtonPress-1>", m_press)
         mlist.bind("<ButtonRelease-1>", m_release)
         mlist.bind("<Double-Button-1>", m_double)
+        mlist.bind("<Delete>", lambda e: remove_from_pool(P["msel"]))
+        mlist.bind("<Enter>", lambda e: mlist.focus_set())
         mlist.bind("<MouseWheel>", lambda e: (mlist.yview_scroll(-2 if e.delta > 0 else 2, "units"), mdraw()))
 
         def import_files():
@@ -6728,7 +6781,8 @@ def gui():
             if fs:
                 pool_add(list(fs))
 
-        ttk.Button(imp_row, style="TL.TButton", text="Import...", command=import_files).pack(side="left")
+        flat_btn(imp_row, "Import...", import_files, "gold", font=f_head, bgkey="bg").pack(side="left")
+        flat_btn(imp_row, "Remove", lambda: remove_from_pool(P["msel"]), bgkey="bg").pack(side="left", padx=(8, 0))
 
         def add_files():
             fs = filedialog.askopenfilenames(parent=win, title="Add video, photo or audio files",
@@ -6758,6 +6812,21 @@ def gui():
                 P["undo"].pop()
                 status.configure(text="Nothing to split here: move the red line over a clip first (or select one).")
                 return
+            changed()
+
+        def cut_side(side):
+            snapshot()
+            n = tl_cut_side(P["p"], P["t"], side, P["sel"])
+            if not n:
+                P["undo"].pop()
+                status.configure(text="Nothing to cut: move the red line over a clip first (or select one).")
+                return
+            changed()
+
+        def mark(*_):
+            snapshot()
+            r = tl_mark(P["p"], P["t"])
+            status.configure(text="Marker " + r + " at " + clock(P["t"]) + ". Markers are snap points; press M on the same spot to remove it.")
             changed()
 
         def delete(*_):
@@ -6985,12 +7054,15 @@ def gui():
         flat_btn(top, "Add clips...", add_files, bgkey="bg").pack(side="left")
         flat_btn(top, "+ Video track", lambda: add_track("v"), bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top, "+ Audio track", lambda: add_track("a"), bgkey="bg").pack(side="left", padx=(6, 12))
-        flat_btn(top, "Split (S)", split, bgkey="bg").pack(side="left")
-        flat_btn(top, "Delete", delete, bgkey="bg").pack(side="left", padx=(6, 0))
-        flat_btn(top, "Undo", undo, bgkey="bg").pack(side="left", padx=(12, 0))
-        flat_btn(top, "Redo", redo, bgkey="bg").pack(side="left", padx=(6, 12))
+        flat_btn(top2, "Split (S)", split, bgkey="bg").pack(side="left")
+        flat_btn(top2, "Cut left (Q)", lambda: cut_side("l"), bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(top2, "Cut right (W)", lambda: cut_side("r"), bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(top2, "Delete", delete, bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(top2, "Mark (M)", mark, bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(top2, "Undo", undo, bgkey="bg").pack(side="left", padx=(14, 0))
+        flat_btn(top2, "Redo", redo, bgkey="bg").pack(side="left", padx=(6, 12))
         snap_v = tk.BooleanVar(value=True)
-        ttk.Checkbutton(top, text="Snap", variable=snap_v, command=lambda: P.update(snap=snap_v.get())).pack(side="left", padx=(0, 12))
+        ttk.Checkbutton(top2, text="Snap", variable=snap_v, command=lambda: P.update(snap=snap_v.get())).pack(side="left", padx=(0, 12))
         ttk.Label(top, text="Picture:", style="Muted.TLabel").pack(side="left")
         cb_ = ttk.Combobox(top, textvariable=canvas_var, values=TL_CANVAS, state="readonly", width=22)
         cb_.pack(side="left", padx=(4, 0))
@@ -7180,6 +7252,9 @@ def gui():
         win.bind("<space>", lambda e: (toggle_play() if win.focus_get() is not None and "entry" not in str(win.focus_get()).lower() else None))
         win.bind("s", lambda e: split() if "entry" not in str(win.focus_get()).lower() else None)
         win.bind("<Delete>", lambda e: delete() if "entry" not in str(win.focus_get()).lower() else None)
+        win.bind("q", lambda e: cut_side("l") if "entry" not in str(win.focus_get()).lower() else None)
+        win.bind("w", lambda e: cut_side("r") if "entry" not in str(win.focus_get()).lower() else None)
+        win.bind("m", lambda e: mark() if "entry" not in str(win.focus_get()).lower() else None)
         win.bind("<Control-z>", undo)
         win.bind("<Control-y>", redo)
         win.bind("<Control-Z>", redo)
