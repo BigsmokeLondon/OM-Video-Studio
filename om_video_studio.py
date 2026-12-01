@@ -6833,9 +6833,9 @@ def gui():
         pv = {k: tk.StringVar() for k in ("pos", "dur", "vol", "fi", "fo", "x", "y", "sc")}
         own_sound = tk.BooleanVar(value=True)
         pf = {}
-        r_ = 4
+        r_ = 0
         pname = ttk.Label(props, text="Nothing selected", wraplength=225, justify="left")
-        pname.grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        pname.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
         for key, lab in (("pos", "Starts at (s)"), ("dur", "Length (s)"), ("vol", "Volume (%)"), ("fi", "Fade in (s)"), ("fo", "Fade out (s)"),
                          ("x", "Across (%)"), ("y", "Down (%)"), ("sc", "Size (%)")):
             r_ += 1
@@ -6852,14 +6852,15 @@ def gui():
         ttk.Label(props, text="Press Enter after typing a number.", style="Muted.TLabel", wraplength=225).grid(row=r_, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         tv_ = {k: tk.StringVar() for k in ("vol", "op")}
-        ttk.Separator(props).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 6))
-        tname = ttk.Label(props, text="Track", wraplength=225, justify="left")
-        tname.grid(row=0, column=0, columnspan=2, sticky="w")
+        tname = ttk.Label(tbar, text="Track: click a track name", width=24)
+        tname.pack(side="left", padx=(14, 6))
         tpf = {}
-        for k_, (key, lab) in enumerate((("vol", "Track volume (%)"), ("op", "Track opacity (%)"))):
-            tpf[key] = (ttk.Label(props, text=lab), ttk.Entry(props, textvariable=tv_[key], width=9))
-            tpf[key][0].grid(row=1 + k_, column=0, sticky="w", pady=2)
-            tpf[key][1].grid(row=1 + k_, column=1, sticky="e", pady=2)
+        for key, lab in (("vol", "Volume %"), ("op", "Opacity %")):
+            la_ = ttk.Label(tbar, text=lab)
+            en_ = ttk.Entry(tbar, textvariable=tv_[key], width=6)
+            la_.pack(side="left", padx=(8, 3))
+            en_.pack(side="left")
+            tpf[key] = (la_, en_)
 
         def sel_track():
             return next((t_ for t_ in P["p"]["tracks"] if t_["name"] == P["tsel"]), None)
