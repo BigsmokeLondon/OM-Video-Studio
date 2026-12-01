@@ -1494,7 +1494,8 @@ def tl_graph(p, infos, canvas):
                 continue
             a_ = min(100, max(0, float(c.get("amt", ent[1])))) / 100.0
             b_ = min(100, max(0, float(c.get("amt2", ent[2])))) / 100.0
-            g = ent[3](a_, b_, W, H, str(c.get("colour") or "Red")).replace("{i}", f"[fxi{fxn}]").replace("{o}", f"[fxo{fxn}]")
+            kw = {"p": "min(max((t-%.3f)/%.3f,0),1)" % (c["pos"], c["dur"])} if c.get("fx") == "motion" else {}
+            g = ent[3](a_, b_, W, H, str(c.get("colour") or "Red"), **kw).replace("{i}", f"[fxi{fxn}]").replace("{o}", f"[fxo{fxn}]")
             g = re.sub(r"\[([A-Za-z]\w*)\](?!_)", lambda m_: m_.group(0) if m_.group(1).startswith(("fxi", "fxo")) else f"[{m_.group(1)}_x{fxn}]", g)
             fc.append(f"[{cur}]split=2[fxb{fxn}][fxi{fxn}]")
             fc.append(g)
@@ -2075,6 +2076,14 @@ def _keepcolour(a, b, w, h, tg):
     return _lin("colorhold=color=%s:similarity=%.2f:blend=%.2f" % (FX_COLOURS.get(tg, "0xE03030"), 0.08 + 0.5 * a, 0.05 + 0.3 * b))
 
 
+def _zoomfx(zin):
+    """Slow zoom in / out over the length of the clip on the Timeline. p is the progress 0..1 as an ffmpeg expression (stretch the clip = slower zoom)."""
+    def f(a, b, w, h, tg, p="0.5"):
+        z = "(1+%.3f*%s)" % (0.6 * a, p if zin else "(1-%s)" % p)
+        return ("{i}scale=w='2*trunc(iw*%s/2)':h='2*trunc(ih*%s/2)':eval=frame:flags=bilinear,crop=%d:%d:(iw-%d)/2:(ih-%d)/2{o}" % (z, z, w, h, w, h))
+    return f
+
+
 FX = {
     "looks": [
         ("VHS tape", 50, 50, lambda a, b, w, h, tg: _lin("gblur=sigma=%.2f,chromashift=crh=%d:cbh=%d,noise=alls=%d:allf=t,eq=saturation=%.2f:contrast=1.05,format=yuv420p" % (0.4 + 1.4 * a, -2 - 8 * a, 2 + 8 * a, 4 + 30 * a, 1.1 + 0.4 * a))),
@@ -2133,6 +2142,7 @@ FX = {
         ("Remove a logo or mark (set the area below)", 50, 50, None),  # needs the Area box, see fx_graph
     ],
 }
+FX["motion"] = [("Slow zoom in (stretch the clip = slower)", 50, 50, _zoomfx(True)), ("Slow zoom out (stretch the clip = slower)", 50, 50, _zoomfx(False))]
 FX_TOOLS = {"looks": ("Looks (VHS, old film, glitch, grain...)", "Effects & Colour"), "grade": ("Colour grading", "Effects & Colour"),
             "stylise": ("Stylise (cartoon, sketch, glow...)", "Effects & Colour"), "fixups": ("Fix-ups (banding, flicker, lens, haze...)", "Effects & Colour")}
 
@@ -2215,7 +2225,7 @@ def logo_times(area, start, end, dur):
     return out
 
 
-def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red"):
+def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red", prog=0.7):
     """Run ONE picture (raw BGR bytes, w x h) through a colour/effect tool with ffmpeg. -> raw BGR bytes of the same size (w and h are made even), or None."""
     ent = next((e for e in FX.get(tool, []) if e[0] == name and e[3] is not None), None)
     if ent is None:
@@ -2228,7 +2238,7 @@ def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red"):
         raw = np.frombuffer(raw, np.uint8).reshape(h, w, 3)[:h2, :w2].tobytes()
     a = min(100, max(0, float(ent[1] if amt is None else amt))) / 100.0
     b = min(100, max(0, float(ent[2] if amt2 is None else amt2))) / 100.0
-    g = ent[3](a, b, w2, h2, str(colour or "Red")).replace("{i}", "[0:v]").replace("{o}", "[fxout]")
+    g = (ent[3](a, b, w2, h2, str(colour or "Red"), p="%.3f" % min(max(prog, 0.0), 1.0)) if tool == "motion" else ent[3](a, b, w2, h2, str(colour or "Red"))).replace("{i}", "[0:v]").replace("{o}", "[fxout]")
     try:
         r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w2}x{h2}", "-framerate", "30",
                             "-i", "-", "-filter_complex", g, "-map", "[fxout]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
@@ -6431,7 +6441,7 @@ def gui():
                 for tr in reversed([t_ for t_ in P["p"]["tracks"] if t_["kind"] == "f" and not t_.get("hide")]):
                     for c in tr["clips"]:
                         if c["pos"] <= t < c["pos"] + c["dur"]:
-                            res = fx_apply_frame(out.tobytes(), pw, ph, c["fx"], c["fxn"], c.get("amt"), c.get("amt2"), c.get("colour"))
+                            res = fx_apply_frame(out.tobytes(), pw, ph, c["fx"], c["fxn"], c.get("amt"), c.get("amt2"), c.get("colour"), prog=(t - c["pos"]) / max(c["dur"], 0.1))
                             if res is not None:
                                 w2, h2 = pw // 2 * 2, ph // 2 * 2
                                 out[:h2, :w2] = np.frombuffer(res, np.uint8).reshape(h2, w2, 3)
@@ -6914,10 +6924,10 @@ def gui():
         flat_btn(imp_row, "Remove", lambda: remove_from_pool(P["msel"]), bgkey="bg").pack(side="left", padx=(8, 0))
 
         # ---- the Effects tab (like CapCut): cards for every colour and effect tool; double-click or drag one onto an Effects track
-        FCATS = (("looks", "Looks"), ("grade", "Colour"), ("stylise", "Stylise"), ("fixups", "Fix-ups"), ("plugins", "My looks"))
+        FCATS = (("motion", "Zoom"), ("looks", "Looks"), ("grade", "Colour"), ("stylise", "Stylise"), ("fixups", "Fix-ups"), ("plugins", "My looks"))
         fx_scan_plugins()
         FW, FH, FCW, FCH = 128, 72, 134, 104
-        P.update(fcat="looks", fth={}, fsel=None, fdrag=None, fbusy=False, fsample=None, fkey=None, tab="m", fxafter=None)
+        P.update(fcat="motion", fth={}, fsel=None, fdrag=None, fbusy=False, fsample=None, fkey=None, tab="m", fxafter=None)
         fcat_row = tk.Frame(fpane, bg=pl["bg"])
         fcat_row.pack(fill="x")
         fcv = tk.Canvas(fpane, width=270, bg=C_BG, highlightthickness=0)
@@ -11847,6 +11857,7 @@ def selftest():
                     if c_["media"] == "a" and not c_.get("g"):
                         c_.update(vol=60, fi=0.2, fo=0.2)
             tl_add_fx(tp, "grade", FX["grade"][0][0], 0.5, 1.5)  # a colour effect on an Effects track
+            tl_add_fx(tp, "motion", FX["motion"][0][0], 0.2, 2.0)  # slow zoom in, stretched to the clip length
             tl_add_fx(tp, "looks", "Film grain", 1.0, 1.5)  # overlaps the first, so it gets its own effects track
             raw["project"] = json.dumps(tp)
         if spec["id"] == "blur":  # the default (whole picture, box) is the plain ffmpeg path; test the shapes path with times too
