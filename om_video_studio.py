@@ -51,11 +51,13 @@ import queue
 import re
 import random
 import shutil
+import atexit
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import types
 from pathlib import Path
 
 # --- 1. CONSTANTS & PATHS --------------------------------------------------
@@ -1305,6 +1307,37 @@ def b_crossfade(o, c):
 #           "pos": start on the timeline, "vol": 0-200 (percent), "vm": True = ignore this video's own sound, "fi"/"fo": fade seconds,
 #           "x"/"y": offset in percent of the canvas, "sc": size in percent (100 = fits the canvas)}
 TL_CANVAS = ["Match the first clip", "1920x1080 (landscape)", "1080x1920 (vertical)", "1080x1080 (square)", "1280x720 (landscape)", "1080x1350 (portrait)"]
+
+
+# ffmpeg helpers for the Timeline and previews: every child process is remembered so that none is left running when a job is
+# cancelled, a window is closed or the program exits.
+TL_KIDS = []
+
+
+def tl_track(proc):
+    TL_KIDS[:] = [k for k in TL_KIDS if k.poll() is None]
+    TL_KIDS.append(proc)
+    return proc
+
+
+def tl_run(cmd):
+    """Run an ffmpeg command that writes to stdout; returns an object with .stdout (bytes). Killable through tl_kill_all()."""
+    proc = tl_track(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW))
+    out = proc.communicate()[0]
+    return types.SimpleNamespace(stdout=out or b"", returncode=proc.returncode)
+
+
+def tl_kill_all():
+    for k in list(TL_KIDS):
+        try:
+            if k.poll() is None:
+                k.kill()
+        except Exception:  # noqa: BLE001
+            pass
+    TL_KIDS.clear()
+
+
+atexit.register(tl_kill_all)
 
 
 def tl_new():
@@ -3343,7 +3376,7 @@ class ZPProxy:
             cmd = [FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", self.src, "-an", "-sn", "-dn",
                    "-vf", f"fps={self.fps:.4f},scale={W}:{H},setsar=1,scale={self.pw}:{self.ph}",
                    "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
-            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+            self.proc = tl_track(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW))
             fsz = self.pw * self.ph * 3
             while not self.stopped:
                 buf = self.proc.stdout.read(fsz)
@@ -3593,6 +3626,18 @@ def run_job(j, log, progress, cancel, show_cmd=False):
         log("> " + subprocess.list2cmdline(cmd))
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                          cwd=j.get("cwd"), creationflags=NO_WINDOW)
+    tl_track(p)  # remembered, so it is killed if the program is closed while it runs
+
+    def _watch():  # Cancel stops ffmpeg at once, even when it is busy and not printing progress
+        while p.poll() is None:
+            if cancel.is_set():
+                try:
+                    p.kill()
+                except OSError:
+                    pass
+                return
+            time.sleep(0.2)
+    threading.Thread(target=_watch, daemon=True).start()
     err = []
     t = threading.Thread(target=lambda: [err.append(x.rstrip()) for x in p.stderr], daemon=True)
     t.start()
@@ -6186,8 +6231,7 @@ def gui():
                 def work(src=c["src"]):
                     try:
                         import numpy as np
-                        r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", src, "-vn", "-ac", "1", "-ar", "2000", "-f", "f32le", "-"],
-                                           capture_output=True, creationflags=NO_WINDOW)
+                        r = tl_run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", src, "-vn", "-ac", "1", "-ar", "2000", "-f", "f32le", "-"])
                         a = np.abs(np.frombuffer(r.stdout, np.float32))
                         n = len(a) // 100  # 20 values per second
                         P["peaks"][src] = a[:n * 100].reshape(n, 100).max(axis=1) if n else a[:0]
@@ -6595,11 +6639,9 @@ def gui():
                     import numpy as np
                     if Path(f).suffix.lower() in AUDIO_EXT:
                         return
-                    r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", "0.5", "-i", f, "-frames:v", "1", "-vf", "scale=128:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
-                                       capture_output=True, creationflags=NO_WINDOW)
+                    r = tl_run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", "0.5", "-i", f, "-frames:v", "1", "-vf", "scale=128:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"])
                     if not r.stdout:
-                        r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", f, "-frames:v", "1", "-vf", "scale=128:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
-                                           capture_output=True, creationflags=NO_WINDOW)
+                        r = tl_run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", f, "-frames:v", "1", "-vf", "scale=128:-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"])
                     img = cv2.imdecode(np.frombuffer(r.stdout, np.uint8), cv2.IMREAD_COLOR)
                     if img is not None:
                         ppm = zp_ppm(cv2, img, 96, 56)
@@ -6853,7 +6895,7 @@ def gui():
                       (["-c:a", "aac", "-b:a", "128k"] if has_a else []) + [out]
                 ok = False
                 try:
-                    stat["proc"] = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", creationflags=NO_WINDOW)
+                    stat["proc"] = tl_track(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", creationflags=NO_WINDOW))
                     lines_ = []
                     for ln in stat["proc"].stdout:
                         ln = ln.strip()
@@ -6893,7 +6935,7 @@ def gui():
                     fp = find_tool("ffplay")
                     try:
                         if fp:
-                            P["ffp"] = subprocess.Popen([fp, "-autoexit", "-loglevel", "error", out], creationflags=NO_WINDOW)
+                            P["ffp"] = tl_track(subprocess.Popen([fp, "-autoexit", "-loglevel", "error", out], creationflags=NO_WINDOW))
                         else:
                             os.startfile(out)  # noqa: S606
                     except (OSError, AttributeError) as e:
@@ -7125,6 +7167,10 @@ def gui():
             stop_play()
             for px in P["px"].values():
                 px.stop()
+            st_ = P.get("snd_stat")
+            if st_:
+                st_["cancel"] = True
+            tl_kill_all()
             state["tl_win"] = None
             try:
                 win.destroy()
