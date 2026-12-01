@@ -6817,6 +6817,7 @@ def gui():
             out = os.path.join(tempfile.gettempdir(), "om_timeline_sample.mp4")
             P["snd_busy"] = True
             stat = {"t0": time.monotonic(), "proc": None, "cancel": False}
+            P["snd_stat"] = stat
             wait = tk.Toplevel(win)
             wait.title("Please wait")
             wait.transient(win)
@@ -6882,13 +6883,32 @@ def gui():
                     fp = find_tool("ffplay")
                     try:
                         if fp:
-                            subprocess.Popen([fp, "-autoexit", "-loglevel", "error", out], creationflags=NO_WINDOW)
+                            P["ffp"] = subprocess.Popen([fp, "-autoexit", "-loglevel", "error", out], creationflags=NO_WINDOW)
                         else:
                             os.startfile(out)  # noqa: S606
                     except (OSError, AttributeError) as e:
                         status.configure(text=f"Could not play the sample: {e}")
                 q.put(("call", done))
             threading.Thread(target=work, daemon=True).start()
+
+        def stop_all():
+            """Stop the silent play, cancel a sample that is being made, and close the sample player."""
+            stop_play()
+            st_ = P.get("snd_stat")
+            if P.get("snd_busy") and st_:
+                st_["cancel"] = True
+                try:
+                    if st_["proc"] is not None:
+                        st_["proc"].kill()
+                except OSError:
+                    pass
+            fp_ = P.get("ffp")
+            if fp_ is not None and fp_.poll() is None:
+                try:
+                    fp_.terminate()
+                except OSError:
+                    pass
+            status.configure(text="Stopped.")
 
         def export():
             p = P["p"]
@@ -6928,7 +6948,9 @@ def gui():
         flat_btn(top, "Save...", save_project, bgkey="bg").pack(side="right", padx=(0, 6))
         play_btn = flat_btn(tbar, "\u25B6  Play", toggle_play, bgkey="bg")
         play_btn.pack(side="left")
-        flat_btn(tbar, "Play with sound (10 s)", play_sound, bgkey="bg").pack(side="left", padx=(6, 12))
+        flat_btn(tbar, "Play with sound (10 s)", play_sound, bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(tbar, "Stop", stop_all, bgkey="bg").pack(side="left", padx=(6, 12))
+        win.bind("<Escape>", lambda e: stop_all())
         tcur = ttk.Label(tbar, text="0:00.0 / 0:00.0", style="Muted.TLabel", width=18)
         tcur.pack(side="left")
         flat_btn(tbar, "Zoom +", lambda: zoom(1.4), bgkey="bg").pack(side="right")
