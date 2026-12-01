@@ -5940,14 +5940,31 @@ def gui():
              "px": {}, "peaks": {}, "thumbs": {}, "imgs": {}, "infos": {}, "pv": None, "pvkey": None, "path": None, "busy": False, "pool": [], "mth": {}, "msel": None, "mdrag": None}
         ROW = {"v": 66, "a": 56}
         HEAD_W, RULER_H = 168, 28
-        C_BG, C_ROW, C_V, C_I, C_A, C_SEL, C_TXT = "#1b1b1b", "#242424", "#2f6fdb", "#1f8a8a", "#8e5bd0", BRAND_GOLD, "#ffffff"
+        pl = pal()
+        C_BG, C_ROW, C_V, C_I, C_A, C_SEL, C_TXT = pl["log_bg"], pl["panel"], "#2f6fdb", "#1f8a8a", "#8e5bd0", GOLD, "#ffffff"
+        FGT, MUT = pl["fg"], pl["muted"]
+        win.configure(bg=pl["bg"])
+        # the same navy band as the main window: logo, name, and where this tool lives
+        hb = tk.Frame(win, bg=BRAND_BG)
+        hb.pack(fill="x")
+        try:
+            tl_logo = tk.PhotoImage(data=LOGO_B64["1x"])
+            ll = tk.Label(hb, image=tl_logo, bg=BRAND_BG, bd=0)
+            ll.image = tl_logo
+            ll.pack(side="left", padx=(14, 4), pady=4)
+        except tk.TclError:
+            pass
+        tk.Label(hb, text="Timeline", bg=BRAND_BG, fg=BRAND_FG, font=f_brand).pack(side="left", padx=(8, 8), pady=8)
+        tk.Label(hb, text="Combine  \u203A  multi-track video and audio", bg=BRAND_BG, fg="#9fb6cf", font=f_small).pack(side="left", pady=(10, 4))
         try:
             _st = ttk.Style(win)
             _st.configure("TL.TButton", font=(UI_FONT, 11), padding=(14, 10))
         except tk.TclError:
             pass
-        top = ttk.Frame(win, padding=(8, 8))
-        top.pack(fill="x")
+        gold_line = tk.Frame(win, bg=GOLD, height=2)
+        gold_line.pack(fill="x")
+        top = tk.Frame(win, bg=pl["bg"])
+        top.pack(fill="x", padx=8, pady=8)
         mid = ttk.Frame(win)
         mid.pack(fill="both", expand=True)
         mid.columnconfigure(1, weight=1)
@@ -5962,9 +5979,9 @@ def gui():
         props = ttk.LabelFrame(mid, text="Selected clip", padding=8, width=250)
         props.grid(row=0, column=2, sticky="ns", padx=(4, 8), pady=4)
         props.grid_propagate(False)
-        bar = ttk.Frame(win, padding=(8, 0))
-        bar.pack(fill="x")
-        tl_frame = ttk.Frame(win)
+        bar = tk.Frame(win, bg=pl["bg"])
+        bar.pack(fill="x", padx=8, pady=(0, 4))
+        tl_frame = tk.Frame(win, bg=pl["bg"])
         tl_frame.pack(fill="x", padx=8, pady=(2, 8))
         head = tk.Canvas(tl_frame, width=HEAD_W, height=200, bg=C_BG, highlightthickness=0)
         head.grid(row=0, column=0, sticky="ns")
@@ -6167,13 +6184,13 @@ def gui():
             t = int(t_of(x0v) // step) * step
             while x_of(t) <= x1v:
                 cv.create_line(x_of(t), RULER_H - 8, x_of(t), RULER_H, fill="#888")
-                cv.create_text(x_of(t) + 3, RULER_H - 10, text=clock(t), anchor="sw", fill="#bbbbbb", font=f_small)
+                cv.create_text(x_of(t) + 3, RULER_H - 10, text=clock(t), anchor="sw", fill=MUT, font=f_small)
                 t += step
             for i, ytop, h in rws:
                 tr = P["p"]["tracks"][i]
                 cv.create_rectangle(0, ytop, x_of(end), ytop + h, fill=C_ROW, outline="")
                 head.create_rectangle(0, ytop, HEAD_W, ytop + h, fill=C_ROW, outline="")
-                head.create_text(8, ytop + 6, anchor="nw", text=tr["name"], fill=C_TXT, font=f_small)
+                head.create_text(8, ytop + 6, anchor="nw", text=tr["name"], fill=FGT, font=f_small)
                 for bi, (key, off, on_t) in enumerate((("hide", "Hide", "Unhide"), ("mute", "Mute", "Unmute"))):
                     bx = 8 + bi * 74
                     on = bool(tr.get(key))
@@ -6419,7 +6436,9 @@ def gui():
             for i, f in enumerate(P["pool"]):
                 y = i * MROW
                 sel = P["msel"] == f
-                mlist.create_rectangle(0, y + 2, 270, y + MROW - 2, fill="#34312a" if sel else C_ROW, outline=C_SEL if sel else "")
+                mlist.create_rectangle(0, y + 2, 270, y + MROW - 2, fill=pl["side_sel"] if sel else C_ROW, outline="")
+                if sel:
+                    mlist.create_rectangle(0, y + 2, 4, y + MROW - 2, fill=GOLD, outline="")
                 im = P["mth"].get(f)
                 if im is not None:
                     mlist.create_image(6, y + 8, image=im, anchor="nw")
@@ -6427,7 +6446,7 @@ def gui():
                     mlist.create_rectangle(6, y + 8, 102, y + 64, fill=C_A if Path(f).suffix.lower() in AUDIO_EXT else "#333333", outline="")
                     mlist.create_text(54, y + 36, text="audio" if Path(f).suffix.lower() in AUDIO_EXT else "...", fill=C_TXT, font=f_small)
                 nm = Path(f).name
-                mlist.create_text(110, y + 10, anchor="nw", text=(nm if len(nm) < 34 else nm[:31] + "..."), fill=C_TXT, font=f_small, width=156)
+                mlist.create_text(110, y + 10, anchor="nw", text=(nm if len(nm) < 34 else nm[:31] + "..."), fill=FGT, font=f_small, width=156)
                 d = info(f).get("dur") or 0
                 mlist.create_text(110, y + 54, anchor="nw", text=(clock(d) if d else "picture"), fill="#aaaaaa", font=f_small)
             mlist.configure(scrollregion=(0, 0, 270, max(len(P["pool"]) * MROW, 10)))
@@ -6565,7 +6584,7 @@ def gui():
                 except (tk.TclError, KeyError):
                     pass
                 P["play"] = None
-            play_btn.configure(text="▶  Play")
+            play_btn.set_text("▶  Play")
 
         def play_tick():
             pl_ = P["play"]
@@ -6594,7 +6613,7 @@ def gui():
             if P["t"] >= dur_all() - 0.05:
                 set_time(0.0)
             P["play"] = {"last": time.monotonic(), "after": None}
-            play_btn.configure(text="⏸  Pause")
+            play_btn.set_text("⏸  Pause")
             P["play"]["after"] = win.after(1, play_tick)
 
         def play_sound():
@@ -6662,30 +6681,30 @@ def gui():
 
         # ---- the toolbar
         canvas_var = tk.StringVar(value=TL_CANVAS[0])
-        ttk.Button(top, style="TL.TButton", text="Add clips...", command=add_files).pack(side="left")
-        ttk.Button(top, style="TL.TButton", text="+ Video track", command=lambda: add_track("v")).pack(side="left", padx=(6, 0))
-        ttk.Button(top, style="TL.TButton", text="+ Audio track", command=lambda: add_track("a")).pack(side="left", padx=(6, 12))
-        ttk.Button(top, style="TL.TButton", text="Split (S)", command=split).pack(side="left")
-        ttk.Button(top, style="TL.TButton", text="Delete", command=delete).pack(side="left", padx=(6, 0))
-        ttk.Button(top, style="TL.TButton", text="Undo", command=undo).pack(side="left", padx=(12, 0))
-        ttk.Button(top, style="TL.TButton", text="Redo", command=redo).pack(side="left", padx=(6, 12))
+        flat_btn(top, "Add clips...", add_files, bgkey="bg").pack(side="left")
+        flat_btn(top, "+ Video track", lambda: add_track("v"), bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(top, "+ Audio track", lambda: add_track("a"), bgkey="bg").pack(side="left", padx=(6, 12))
+        flat_btn(top, "Split (S)", split, bgkey="bg").pack(side="left")
+        flat_btn(top, "Delete", delete, bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(top, "Undo", undo, bgkey="bg").pack(side="left", padx=(12, 0))
+        flat_btn(top, "Redo", redo, bgkey="bg").pack(side="left", padx=(6, 12))
         snap_v = tk.BooleanVar(value=True)
         ttk.Checkbutton(top, text="Snap", variable=snap_v, command=lambda: P.update(snap=snap_v.get())).pack(side="left", padx=(0, 12))
         ttk.Label(top, text="Picture:", style="Muted.TLabel").pack(side="left")
         cb_ = ttk.Combobox(top, textvariable=canvas_var, values=TL_CANVAS, state="readonly", width=22)
         cb_.pack(side="left", padx=(4, 0))
         cb_.bind("<<ComboboxSelected>>", lambda e: (P.update(pvkey=None), show_preview()))
-        ttk.Button(top, style="TL.TButton", text="Export", command=export).pack(side="right")
-        ttk.Button(top, style="TL.TButton", text="Open...", command=open_project).pack(side="right", padx=(0, 6))
-        ttk.Button(top, style="TL.TButton", text="Save...", command=save_project).pack(side="right", padx=(0, 6))
-        play_btn = ttk.Button(bar, style="TL.TButton", text="▶  Play", command=toggle_play, width=9)
+        flat_btn(top, "Export", export, "gold", bgkey="bg").pack(side="right")
+        flat_btn(top, "Open...", open_project, bgkey="bg").pack(side="right", padx=(0, 6))
+        flat_btn(top, "Save...", save_project, bgkey="bg").pack(side="right", padx=(0, 6))
+        play_btn = flat_btn(bar, "\u25B6  Play", toggle_play, bgkey="bg")
         play_btn.pack(side="left")
-        ttk.Button(bar, style="TL.TButton", text="Play with sound (10 s)", command=play_sound).pack(side="left", padx=(6, 12))
+        flat_btn(bar, "Play with sound (10 s)", play_sound, bgkey="bg").pack(side="left", padx=(6, 12))
         tcur = ttk.Label(bar, text="0:00.0 / 0:00.0", style="Muted.TLabel", width=18)
         tcur.pack(side="left")
-        ttk.Button(bar, style="TL.TButton", text="Zoom +", command=lambda: zoom(1.4)).pack(side="right")
-        ttk.Button(bar, style="TL.TButton", text="Zoom -", command=lambda: zoom(1 / 1.4)).pack(side="right", padx=(0, 6))
-        ttk.Button(bar, style="TL.TButton", text="Fit", command=zoom_fit).pack(side="right", padx=(0, 6))
+        flat_btn(bar, "Zoom +", lambda: zoom(1.4), bgkey="bg").pack(side="right")
+        flat_btn(bar, "Zoom -", lambda: zoom(1 / 1.4), bgkey="bg").pack(side="right", padx=(0, 6))
+        flat_btn(bar, "Fit", zoom_fit, bgkey="bg").pack(side="right", padx=(0, 6))
 
         # ---- the properties of the selected clip
         pv = {k: tk.StringVar() for k in ("pos", "dur", "vol", "fi", "fo", "x", "y", "sc")}
