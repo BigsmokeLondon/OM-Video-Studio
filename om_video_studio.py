@@ -1480,15 +1480,37 @@ def tl_track_end(track):
     return max([c["pos"] + c["dur"] for c in track["clips"]] or [0.0])
 
 
-def tl_add_track(p, kind, at=None):
-    n = sum(1 for t in p["tracks"] if t["kind"] == kind) + 1
-    t = {"kind": kind, "name": ("Video " if kind == "v" else "Audio ") + str(n), "hide": False, "mute": False, "clips": []}
+def _tl_name(p, kind):
+    word = "Video " if kind == "v" else "Audio "
+    used = [int(t["name"][len(word):]) for t in p["tracks"] if t["name"].startswith(word) and t["name"][len(word):].isdigit()]
+    return word + str(max(used or [0]) + 1)
+
+
+def tl_pair_audio(p, vt, create=True):
+    """The audio track directly under a video track (it carries that video's sound). Made if missing and create is True."""
+    i = p["tracks"].index(vt)
+    if i + 1 < len(p["tracks"]) and p["tracks"][i + 1]["kind"] == "a":
+        return p["tracks"][i + 1]
+    if not create:
+        return None
+    t = {"kind": "a", "name": _tl_name(p, "a"), "hide": False, "mute": False, "clips": []}
+    p["tracks"].insert(i + 1, t)
+    return t
+
+
+def tl_is_paired(p, at):
+    i = p["tracks"].index(at)
+    return i > 0 and p["tracks"][i - 1]["kind"] == "v"
+
+
+def tl_add_track(p, kind, at=None, pair=True):
+    """A new video track goes on top with its own audio track right under it; a new audio track goes at the bottom."""
+    t = {"kind": kind, "name": _tl_name(p, kind), "hide": False, "mute": False, "clips": []}
     if at is None:
-        if kind == "v":  # a new video track goes on top; a new audio track goes at the bottom
-            at = 0
-        else:
-            at = len(p["tracks"])
+        at = 0 if kind == "v" else len(p["tracks"])
     p["tracks"].insert(at, t)
+    if kind == "v" and pair:
+        tl_pair_audio(p, t)
     return t
 
 
@@ -1501,6 +1523,8 @@ def _tl_slot(p, kind, pos, dur, prefer=None):
         cands.remove(prefer)
         cands.insert(0, prefer)
     for t in cands:
+        if kind == "a" and tl_is_paired(p, t) and t is not prefer:
+            continue  # a video's own audio track is not a parking place for other sound
         if tl_free(t, pos, dur):
             return t
     return tl_add_track(p, kind)
@@ -1519,9 +1543,18 @@ def tl_add(p, src, info, pos=None, track=None):
         return {"id": tl_id(p), "g": 0, "src": src, "media": media_, "in": 0.0, "dur": dur, "sd": sd, "pos": 0.0, "vol": 100, "vm": False,
                 "fi": 0.0, "fo": 0.0, "x": 0.0, "y": 0.0, "sc": 100}
     kind = "a" if media == "a" else "v"
-    tr = track if (track is not None and track["kind"] == kind) else next((t for t in reversed(p["tracks"]) if t["kind"] == kind), None) or tl_add_track(p, kind)
-    if pos is None:
-        pos = tl_track_end(tr)
+    if kind == "v":
+        if track is not None and track["kind"] == "v":
+            tr = track
+        else:
+            empty = [t for t in p["tracks"] if t["kind"] == "v" and not t["clips"]]
+            tr = empty[0] if empty else tl_add_track(p, "v", pair=bool(media == "v" and info.get("has_a")))
+        if pos is None:
+            pos = tl_end(p) if track is None else tl_track_end(tr)
+    else:
+        tr = track if (track is not None and track["kind"] == "a") else None
+        if pos is None:
+            pos = tl_track_end(tr) if tr is not None else 0.0
     pos = max(0.0, pos)
     tr = _tl_slot(p, kind, pos, dur, tr)
     c = mk(media)
@@ -1531,7 +1564,11 @@ def tl_add(p, src, info, pos=None, track=None):
     if media == "v" and info.get("has_a"):
         a = mk("a")
         a["pos"], a["g"], c["g"], c["vm"] = pos, c["id"], c["id"], True
-        _tl_slot(p, "a", pos, dur)["clips"].append(a)
+        pa = tl_pair_audio(p, tr)
+        if not tl_free(pa, pos, dur):  # cannot happen for a fresh pair, but never overlap
+            pa = {"kind": "a", "name": _tl_name(p, "a"), "hide": False, "mute": False, "clips": []}
+            p["tracks"].insert(p["tracks"].index(tr) + 1, pa)
+        pa["clips"].append(a)
         out.append(a)
     return out
 
@@ -1560,10 +1597,24 @@ def tl_move(p, cid, newpos, newtrack=None):
     d = max(d, -min(x["pos"] for x in grp))
     ids = {x["id"] for x in grp}
     plan = []
+    ntr = p["tracks"][newtrack] if newtrack is not None else None
+    made = None
+    if ntr is not None and ntr["kind"] == p["tracks"][ti]["kind"] and ntr is not p["tracks"][ti] and c["media"] != "a" and any(x["media"] == "a" for x in grp if x is not c):
+        made = tl_pair_audio(p, ntr, create=False) is None
+        pa = tl_pair_audio(p, ntr)  # the video's sound follows it to the audio track under the new video track
+    else:
+        pa = None
     for x in grp:
         xt, _ = tl_find(p, x["id"])
-        dest = p["tracks"][newtrack] if (x is c and newtrack is not None and p["tracks"][newtrack]["kind"] == p["tracks"][xt]["kind"]) else p["tracks"][xt]
+        if x is c and ntr is not None and ntr["kind"] == p["tracks"][xt]["kind"]:
+            dest = ntr
+        elif pa is not None and x is not c and x["media"] == "a":
+            dest = pa
+        else:
+            dest = p["tracks"][xt]
         if not tl_free(dest, x["pos"] + d, x["dur"], ids):
+            if made:
+                p["tracks"].remove(pa)
             return False
         plan.append((x, xt, dest))
     for x, xt, dest in plan:
