@@ -6040,7 +6040,12 @@ def gui():
         cv.grid(row=0, column=1, sticky="ew")
         hs = ttk.Scrollbar(tl_frame, orient="horizontal", command=cv.xview)
         hs.grid(row=1, column=1, sticky="ew")
-        cv.configure(xscrollcommand=hs.set)
+        def yview(*a):
+            cv.yview(*a)
+            head.yview(*a)
+        vs = ttk.Scrollbar(tl_frame, orient="vertical", command=yview)
+        vs.grid(row=0, column=2, sticky="ns")
+        cv.configure(xscrollcommand=hs.set, yscrollcommand=vs.set)
         tl_frame.columnconfigure(1, weight=1)
         status = ttk.Label(win, text="Add clips with the buttons above, drag them to move, drag their ends to trim, press S to split.", style="Muted.TLabel")
         status.pack(fill="x", padx=10, pady=(0, 6))
@@ -6228,7 +6233,7 @@ def gui():
             rws, total_h = rows()
             end = max(dur_all(), 10.0) + 10.0
             cv.configure(scrollregion=(0, 0, x_of(end), total_h), height=min(total_h + 4, 330))
-            head.configure(height=min(total_h + 4, 330))
+            head.configure(height=min(total_h + 4, 330), scrollregion=(0, 0, HEAD_W, total_h))
             x0v = cv.canvasx(0)
             x1v = x0v + max(300, cv.winfo_width())
             step = next((s_ for s_ in (0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600) if s_ * P["pps"] >= 70), 600)
@@ -6405,9 +6410,11 @@ def gui():
         def c_wheel(e):
             if e.state & 0x4:  # Ctrl + wheel = zoom
                 zoom(1.25 if e.delta > 0 else 0.8)
-            else:
+            elif e.state & 0x1:  # Shift + wheel = sideways
                 cv.xview_scroll(-3 if e.delta > 0 else 3, "units")
                 redraw()
+            else:  # plain wheel = up and down through the tracks
+                yview("scroll", -1 if e.delta > 0 else 1, "units")
         cv.bind("<ButtonPress-1>", c_press)
         cv.bind("<B1-Motion>", c_drag)
         cv.bind("<ButtonRelease-1>", c_release)
@@ -6416,10 +6423,11 @@ def gui():
         cv.bind("<Configure>", lambda e: redraw())
 
         def h_press(e):
+            ey = head.canvasy(e.y)
             for i, ytop, h in rows()[0]:
-                if ytop <= e.y < ytop + h:
+                if ytop <= ey < ytop + h:
                     tr = P["p"]["tracks"][i]
-                    rel = e.y - ytop
+                    rel = ey - ytop
                     if h - 26 <= rel <= h - 4 and 8 <= e.x <= 150:
                         snapshot()
                         key = "hide" if e.x < 78 else "mute"
@@ -6431,6 +6439,7 @@ def gui():
                         changed()
                     return
         head.bind("<ButtonPress-1>", h_press)
+        head.bind("<MouseWheel>", lambda e: yview("scroll", -1 if e.delta > 0 else 1, "units"))
 
         # ---- actions
         def zoom(f):
