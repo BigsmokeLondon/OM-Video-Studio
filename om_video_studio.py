@@ -6193,7 +6193,7 @@ def gui():
         win.minsize(900, 600)
         P = {"p": tl_new(), "sel": None, "t": 0.0, "pps": 40.0, "undo": [], "redo": [], "snap": True, "play": None, "drag": None,
              "px": {}, "peaks": {}, "thumbs": {}, "imgs": {}, "infos": {}, "pv": None, "pvkey": None, "path": None, "busy": False, "pool": [], "mth": {}, "msel": None, "mdrag": None, "tsel": None}
-        ROW = {"v": 100, "a": 78, "f": 62}
+        ROW = {"v": 100, "a": 78, "f": 40}
         HEAD_W, RULER_H = 168, 28
         SL0, SL1 = 44, HEAD_W - 40  # the little sliders in each track label
         pl = pal()
@@ -6501,7 +6501,7 @@ def gui():
                 if P["tsel"] == tr["name"]:
                     head.create_rectangle(0, ytop, 4, ytop + h, fill=GOLD, outline="")
                     head.create_rectangle(1, ytop, HEAD_W - 1, ytop + h, outline=GOLD, width=1)
-                head.create_text(10, ytop + 6, anchor="nw", text=tr["name"], fill=FGT, font=f_small)
+                head.create_text(10, ytop + (h // 2 if tr["kind"] == "f" else 6), anchor="w" if tr["kind"] == "f" else "nw", text=tr["name"], fill=FGT, font=f_small)
                 extra = []
                 if abs(float(tr.get("vol", 100)) - 100) > 0.5:
                     extra.append("vol %d%%" % round(float(tr.get("vol", 100))))
@@ -6517,13 +6517,15 @@ def gui():
                     head.create_oval(kx - 6, sy - 6, kx + 6, sy + 6, fill=GOLD, outline="")
                     head.create_text(HEAD_W - 6, sy, anchor="e", text="%d" % round(val), fill=FGT, font=f_small)
                 for bi, (key, off, on_t) in enumerate((("hide", "Hide", "Unhide"), ("mute", "Mute", "Unmute"))[:1 if tr["kind"] == "f" else 2]):
-                    bx = 8 + bi * 74
+                    bx = HEAD_W - 76 if tr["kind"] == "f" else 8 + bi * 74
+                    by = ytop + 8 if tr["kind"] == "f" else ytop + h - 26
                     on = bool(tr.get(key))
-                    head.create_rectangle(bx, ytop + h - 26, bx + 68, ytop + h - 4, fill="#b3402e" if on else "#3a3a3a", outline="", tags=f"tg{i}")
-                    head.create_text(bx + 34, ytop + h - 15, text=on_t if on else off, fill=C_TXT, font=f_small, tags=f"tg{i}")
+                    head.create_rectangle(bx, by, bx + 68, by + 22, fill="#b3402e" if on else "#3a3a3a", outline="", tags=f"tg{i}")
+                    head.create_text(bx + 34, by + 11, text=on_t if on else off, fill=C_TXT, font=f_small, tags=f"tg{i}")
                 if not tr["clips"] and sum(1 for t_ in P["p"]["tracks"] if t_["kind"] == tr["kind"]) > 1:
-                    head.create_rectangle(HEAD_W - 26, ytop + 4, HEAD_W - 6, ytop + 22, fill="#3a3a3a", outline="", tags=f"rm{i}")
-                    head.create_text(HEAD_W - 16, ytop + 13, text="x", fill=C_TXT, font=f_small, tags=f"rm{i}")
+                    rx = 76 if tr["kind"] == "f" else HEAD_W - 26
+                    head.create_rectangle(rx, ytop + 8, rx + 20, ytop + 26, fill="#3a3a3a", outline="", tags=f"rm{i}")
+                    head.create_text(rx + 10, ytop + 17, text="x", fill=C_TXT, font=f_small, tags=f"rm{i}")
                 for c in tr["clips"]:
                     xa, xb = x_of(c["pos"]), x_of(c["pos"] + c["dur"])
                     if xb < x0v - 5 or xa > x1v + 5:
@@ -6552,8 +6554,11 @@ def gui():
                                     cv.create_line(xx, mid_y - amp, xx, mid_y + amp, fill="#e5d4ff", tags=f"c{c['id']}")
                                 xx += 2
                     label = ("\u2728 " + next((sh for n_, sh in fx_cards(c["fx"]) if n_ == c["fxn"]), c["fxn"])) if c["media"] == "f" else Path(c["src"]).name
-                    cv.create_rectangle(xa + 1, ytop + 1, min(xb - 1, xa + 8 + f_small.measure(label)), ytop + 17, fill="#000000", stipple="gray50", outline="", tags=f"c{c['id']}")
-                    cv.create_text(xa + 4, ytop + 2, anchor="nw", text=label, fill=C_TXT, font=f_small, tags=f"c{c['id']}")
+                    if c["media"] == "f":  # a slim strip: the name sits in the middle, large and clear
+                        cv.create_text(xa + 8, ytop + h // 2, anchor="w", text=label, fill=C_TXT, font=f_bold, width=max(20, xb - xa - 16), tags=f"c{c['id']}")
+                    else:
+                        cv.create_rectangle(xa + 1, ytop + 1, min(xb - 1, xa + 8 + f_small.measure(label)), ytop + 17, fill="#000000", stipple="gray50", outline="", tags=f"c{c['id']}")
+                        cv.create_text(xa + 4, ytop + 2, anchor="nw", text=label, fill=C_TXT, font=f_small, tags=f"c{c['id']}")
                     if selected:
                         for hx in (xa, xb):
                             cv.create_rectangle(hx - 3, ytop + 1, hx + 3, ytop + h - 1, fill=C_SEL, outline="", tags=f"c{c['id']}")
@@ -6726,7 +6731,15 @@ def gui():
                             P["hdrag"] = {"name": tr["name"], "key": key}
                             h_slide(e)
                             return
-                    if h - 26 <= rel <= h - 4 and 8 <= e.x <= 150:
+                    if tr["kind"] == "f" and 8 <= rel <= 30 and e.x >= HEAD_W - 76:
+                        snapshot()
+                        tr["hide"] = not tr.get("hide")
+                        changed()
+                    elif tr["kind"] == "f" and 8 <= rel <= 26 and 76 <= e.x <= 96 and not tr["clips"] and sum(1 for t_ in P["p"]["tracks"] if t_["kind"] == "f") > 1:
+                        snapshot()
+                        P["p"]["tracks"].pop(i)
+                        changed()
+                    elif tr["kind"] != "f" and h - 26 <= rel <= h - 4 and 8 <= e.x <= 150:
                         snapshot()
                         key = "hide" if e.x < 78 else "mute"
                         if tr["kind"] == "f" and key == "mute":
