@@ -1342,6 +1342,28 @@ def tl_canvas(p, first_info=None):
     return 1920, 1080
 
 
+def tl_window(p, t0, secs):
+    """A copy of the project holding only what plays between t0 and t0+secs, moved to start at 0 (for a quick sound preview)."""
+    import copy
+    q_ = copy.deepcopy(p)
+    t1 = t0 + secs
+    for t in q_["tracks"]:
+        keep = []
+        for c in t["clips"]:
+            s_, e_ = max(c["pos"], t0), min(c["pos"] + c["dur"], t1)
+            if e_ - s_ < 0.05:
+                continue
+            if s_ > c["pos"]:
+                c["fi"] = 0.0
+            if e_ < c["pos"] + c["dur"]:
+                c["fo"] = 0.0
+            c["in"] = c["in"] + (s_ - c["pos"])
+            c["pos"], c["dur"] = s_ - t0, e_ - s_
+            keep.append(c)
+        t["clips"] = keep
+    return q_
+
+
 def tl_graph(p, infos, canvas):
     """-> (input args, filter_complex text, total seconds, has_audio). infos = {path: probe dict}. Raises ValueError if there is nothing to render."""
     W, H = canvas
@@ -6776,36 +6798,83 @@ def gui():
             P["play"]["after"] = win.after(1, play_tick)
 
         def play_sound():
-            """Render 10 s from the red line at a small size, with sound, and play it."""
+            """Render 10 s from the red line at a small size, with sound, and play it. Only that 10 s is processed, and a wait window shows it is working."""
+            if P.get("snd_busy"):
+                return
             try:
                 p = copy.deepcopy(P["p"])
                 p["canvas"] = canvas_var.get()
-                infos = {c["src"]: info(c["src"]) for t_ in p["tracks"] for c in t_["clips"]}
                 W, H = tl_canvas(p, first_video_info())
+                t0 = min(P["t"], max(0.0, tl_end(p) - 1.0))
+                p = tl_window(p, t0, 10.0)
+                infos = {c["src"]: info(c["src"]) for t_ in p["tracks"] for c in t_["clips"]}
                 args, fg, total, has_a = tl_graph(p, infos, (W, H))
-            except ValueError as e:
-                messagebox.showwarning(APP, str(e), parent=win)
+            except ValueError:
+                messagebox.showinfo(APP, "There is no picture at the red line to play. Move the red line over a clip first.", parent=win)
                 return
-            t0 = min(P["t"], max(0.0, total - 1.0))
             sw = 640
             sh = max(2, int(H * sw / W) // 2 * 2)
             out = os.path.join(tempfile.gettempdir(), "om_timeline_sample.mp4")
+            P["snd_busy"] = True
+            stat = {"t0": time.monotonic(), "proc": None, "cancel": False}
+            wait = tk.Toplevel(win)
+            wait.title("Please wait")
+            wait.transient(win)
+            wait.resizable(False, False)
+            wait.configure(bg=pl["bg"])
+            tk.Frame(wait, bg=GOLD, height=3).pack(fill="x")
+            ttk.Label(wait, text="Getting the sound and picture ready...", font=f_bold).pack(padx=24, pady=(16, 4))
+            wl = ttk.Label(wait, text="Please wait, this takes a few seconds (0 s)", style="Muted.TLabel")
+            wl.pack(padx=24)
+            wb = ttk.Progressbar(wait, orient="horizontal", length=320, mode="indeterminate")
+            wb.pack(padx=24, pady=12)
+            wb.start(12)
+            flat_btn(wait, "Cancel", lambda: (stat.update(cancel=True), stat["proc"] and stat["proc"].kill()), bgkey="bg").pack(pady=(0, 14))
+            try:
+                wait.update_idletasks()
+                wait.geometry("+%d+%d" % (win.winfo_rootx() + win.winfo_width() // 2 - 190, win.winfo_rooty() + win.winfo_height() // 3))
+            except tk.TclError:
+                pass
+
+            def tick():
+                if not P.get("snd_busy"):
+                    return
+                try:
+                    wl.configure(text="Please wait, this takes a few seconds (%d s)" % int(time.monotonic() - stat["t0"]))
+                    wait.after(500, tick)
+                except tk.TclError:
+                    pass
+            tick()
             status.configure(text="Making a 10 second sample with sound...")
 
             def work():
                 cmd = [FFMPEG, "-hide_banner", "-nostdin", "-y", "-loglevel", "error"] + args + ["-filter_complex", fg, "-map", "[v]"] + (["-map", "[a]"] if has_a else []) + \
                       ["-t", f"{total:.3f}", "-s", f"{sw}x{sh}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p"] + \
-                      (["-c:a", "aac", "-b:a", "128k"] if has_a else []) + ["-ss", f"{t0:.3f}", "-t", "10", out]
+                      (["-c:a", "aac", "-b:a", "128k"] if has_a else []) + [out]
+                ok = False
                 try:
-                    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
-                    ok = r.returncode == 0 and os.path.exists(out)
-                    if not ok:
-                        write_log("timeline sample failed: " + (r.stderr or "")[-1500:])
+                    stat["proc"] = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, creationflags=NO_WINDOW)
+                    err = stat["proc"].communicate(timeout=300)[1]
+                    ok = stat["proc"].returncode == 0 and os.path.exists(out)
+                    if not ok and not stat["cancel"]:
+                        write_log("timeline sample failed: " + (err or "")[-1500:])
                 except (subprocess.SubprocessError, OSError) as e:
-                    ok = False
                     write_log(f"timeline sample failed: {e!r}")
+                    try:
+                        stat["proc"].kill()
+                    except Exception:  # noqa: BLE001
+                        pass
 
                 def done():
+                    P["snd_busy"] = False
+                    try:
+                        wb.stop()
+                        wait.destroy()
+                    except tk.TclError:
+                        pass
+                    if stat["cancel"]:
+                        status.configure(text="Cancelled.")
+                        return
                     if not ok:
                         status.configure(text="Could not make the sample (see the log for details).")
                         return
