@@ -6004,8 +6004,9 @@ def gui():
         win.minsize(900, 600)
         P = {"p": tl_new(), "sel": None, "t": 0.0, "pps": 40.0, "undo": [], "redo": [], "snap": True, "play": None, "drag": None,
              "px": {}, "peaks": {}, "thumbs": {}, "imgs": {}, "infos": {}, "pv": None, "pvkey": None, "path": None, "busy": False, "pool": [], "mth": {}, "msel": None, "mdrag": None, "tsel": None}
-        ROW = {"v": 66, "a": 56}
+        ROW = {"v": 100, "a": 78}
         HEAD_W, RULER_H = 168, 28
+        SL0, SL1 = 44, HEAD_W - 40  # the little sliders in each track label
         pl = pal()
         C_BG, C_ROW, C_V, C_I, C_A, C_SEL, C_TXT = pl["log_bg"], pl["panel"], "#2f6fdb", "#1f8a8a", "#8e5bd0", GOLD, "#ffffff"
         FGT, MUT = pl["fg"], pl["muted"]
@@ -6302,8 +6303,17 @@ def gui():
                     extra.append("vol %d%%" % round(float(tr.get("vol", 100))))
                 if abs(float(tr.get("op", 100)) - 100) > 0.5:
                     extra.append("opacity %d%%" % round(float(tr.get("op", 100))))
-                if extra:
-                    head.create_text(10, ytop + 24, anchor="nw", text="  ".join(extra), fill=GOLD, font=f_small)
+                for si, (key, lab, hi) in enumerate((("vol", "Vol", 200), ("op", "Opa", 100))):
+                    if key == "op" and tr["kind"] != "v":
+                        continue
+                    sy = ytop + 30 + si * 20
+                    val = min(max(float(tr.get(key, 100)), 0.0), hi)
+                    kx = SL0 + (SL1 - SL0) * val / hi
+                    head.create_text(10, sy, anchor="w", text=lab, fill=MUT, font=f_small)
+                    head.create_line(SL0, sy, SL1, sy, fill="#4a525e", width=3)
+                    head.create_line(SL0, sy, kx, sy, fill=GOLD, width=3)
+                    head.create_oval(kx - 6, sy - 6, kx + 6, sy + 6, fill=GOLD, outline="")
+                    head.create_text(HEAD_W - 6, sy, anchor="e", text="%d" % round(val), fill=FGT, font=f_small)
                 for bi, (key, off, on_t) in enumerate((("hide", "Hide", "Unhide"), ("mute", "Mute", "Unmute"))):
                     bx = 8 + bi * 74
                     on = bool(tr.get(key))
@@ -6480,12 +6490,37 @@ def gui():
         cv.bind("<MouseWheel>", c_wheel)
         cv.bind("<Configure>", lambda e: redraw())
 
+        def h_slide(e):
+            hd = P.get("hdrag")
+            if not hd:
+                return
+            tr = next((t_ for t_ in P["p"]["tracks"] if t_["name"] == hd["name"]), None)
+            if tr is None:
+                return
+            hi = 200.0 if hd["key"] == "vol" else 100.0
+            tr[hd["key"]] = round(min(max((e.x - SL0) / float(SL1 - SL0), 0.0), 1.0) * hi)
+            P["pvkey"] = None
+            fill_track()
+            redraw()
+            show_preview()
+
+        def h_release(_e):
+            P["hdrag"] = None
+
         def h_press(e):
             ey = head.canvasy(e.y)
             for i, ytop, h in rows()[0]:
                 if ytop <= ey < ytop + h:
                     tr = P["p"]["tracks"][i]
                     rel = ey - ytop
+                    for si, key in enumerate(("vol", "op")):
+                        sy = 30 + si * 20
+                        if abs(rel - sy) <= 9 and SL0 - 8 <= e.x <= SL1 + 8 and (key == "vol" or tr["kind"] == "v"):
+                            snapshot()
+                            P["tsel"] = tr["name"]
+                            P["hdrag"] = {"name": tr["name"], "key": key}
+                            h_slide(e)
+                            return
                     if h - 26 <= rel <= h - 4 and 8 <= e.x <= 150:
                         snapshot()
                         key = "hide" if e.x < 78 else "mute"
@@ -6501,6 +6536,8 @@ def gui():
                         fill_props()
                     return
         head.bind("<ButtonPress-1>", h_press)
+        head.bind("<B1-Motion>", h_slide)
+        head.bind("<ButtonRelease-1>", h_release)
         head.bind("<MouseWheel>", lambda e: yview("scroll", -1 if e.delta > 0 else 1, "units"))
 
         # ---- actions
