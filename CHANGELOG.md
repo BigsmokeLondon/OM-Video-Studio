@@ -2,9 +2,10 @@
 
 All notable changes to O.M. Video Studio. Newest first. Downloads for every version are on the [releases page](https://github.com/BigsmokeLondon/OM-Video-Studio/releases).
 
-## Unreleased (Timeline, Phase 1)
+## Unreleased (Timeline)
 
 - New tool **Timeline** (Combine): a multi-track video and audio editor. Several video and audio tracks, film strips and waveforms, drag to move, drag the ends to trim, split at the red line (S), snap, undo/redo, save/open projects (.omtl). Per clip: volume, own-sound on/off, fade in/out, position and size (picture-in-picture). Preview follows the red line; Play, or Play with sound (10 s); Export mixes everything with one ffmpeg run.
+- Timeline **Effects**: a left-hand Effects tab (next to Media) shows every Looks, Colour, Stylise and Fix-ups effect as a card with a live thumbnail. Double-click a card or drag it onto an orange **Effects track**; drag its ends to stretch it over the part you want, move it, stack effects on more tracks, change Strength / Extra / Colour in the side panel. Shown in the preview when paused and applied on Export. **My looks**: drop `.cube` / `.3dl` colour looks (free LUT packs) into the Effects folder (Open folder button) and they appear as cards too.
 
 ## 1.23.0 - 2026-11-28
 

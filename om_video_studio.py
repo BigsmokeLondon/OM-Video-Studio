@@ -1818,6 +1818,7 @@ def tl_mark(p, t):
     [O("project", "Project", "text", ""), O("canvas", "Picture size", "choice", TL_CANVAS[0], TL_CANVAS)],
     tip="Lay clips on video and audio tracks, trim, split, fade and mix them, then export one video.")
 def b_timeline(o, c):
+    fx_scan_plugins()
     p = tl_parse(o.get("project") or "")
     p["canvas"] = o.get("canvas") or p.get("canvas") or TL_CANVAS[0]
     infos = {}
@@ -2235,6 +2236,27 @@ def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red"):
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 and len(r.stdout) == w2 * h2 * 3 else None
+
+
+FX_PLUGIN_DIR = DATA_DIR / "Effects"
+
+
+def fx_scan_plugins():
+    """Plug-in effects: every .cube / .3dl colour look (LUT) dropped in the Effects folder becomes a card under 'My looks'. Returns how many."""
+    def mk(path):
+        def f(a, b, w, h, tg):
+            return "{i}split=2[pa][pb];[pa]lut3d=file=" + esc_path(str(path)) + "[pc];[pb][pc]blend=all_mode=normal:all_opacity=%.2f{o}" % a
+        return f
+    items = []
+    try:
+        FX_PLUGIN_DIR.mkdir(parents=True, exist_ok=True)
+        for fp in sorted(FX_PLUGIN_DIR.rglob("*")):
+            if fp.suffix.lower() in (".cube", ".3dl") and fp.is_file():
+                items.append((fp.stem[:60], 100, 50, mk(fp)))
+    except OSError:
+        pass
+    FX["plugins"] = items
+    return len(items)
 
 
 def fx_cards(tool):
@@ -4679,7 +4701,7 @@ TOOL_DOCS = {
     "watermark": "Put your logo on a video. Choose the logo picture (PNG with transparency works best), where it goes, how wide it is as a percentage of the video, its opacity and the margin.",
     "pip": "Show a small video in the corner of a bigger one (picture-in-picture). Choose the small video, its corner, its size as a percentage of the main video and the margin.",
     "grid": "Put several videos on screen at once: side by side, stacked, or in a 2-column grid. Add the clips in the dialog; the sound comes from the first video.",
-    "timeline": "A multi-track editor: add video, photos and audio to tracks, drag clips to move them, drag their ends to trim, press S to split at the red line. Each clip has its own volume, fades, position and size, so you can layer a small picture over a big one. Preview follows the red line; Export mixes everything into one video.",
+    "timeline": "A multi-track editor: add video, photos and audio to tracks, drag clips to move them, drag their ends to trim, press S to split at the red line. Each clip has its own volume, fades, position and size, so you can layer a small picture over a big one. Preview follows the red line; Export mixes everything into one video. The Effects tab on the left holds every colour and effect tool as cards: double-click one or drag it onto an Effects track, then drag its ends to stretch it over the part of the video you want. Drop .cube colour looks into the Effects folder (Open folder button) to add your own.",
     "crossfade": "Join clips with a transition between them. Choose the transition length and a style such as fade, dissolve, fade to black, wipe, slide or circle open. Each clip must be longer than the transition.",
     "slideshow": "Turn photos into a video with an optional slow zoom (Ken Burns) effect. Add photos or a folder, choose seconds per photo, effect, video size, crossfade length and optional music.",
     # ---- Text & Subtitles
@@ -6879,7 +6901,8 @@ def gui():
         flat_btn(imp_row, "Remove", lambda: remove_from_pool(P["msel"]), bgkey="bg").pack(side="left", padx=(8, 0))
 
         # ---- the Effects tab (like CapCut): cards for every colour and effect tool; double-click or drag one onto an Effects track
-        FCATS = (("looks", "Looks"), ("grade", "Colour"), ("stylise", "Stylise"), ("fixups", "Fix-ups"))
+        FCATS = (("looks", "Looks"), ("grade", "Colour"), ("stylise", "Stylise"), ("fixups", "Fix-ups"), ("plugins", "My looks"))
+        fx_scan_plugins()
         FW, FH, FCW, FCH = 128, 72, 134, 104
         P.update(fcat="looks", fth={}, fsel=None, fdrag=None, fbusy=False, fsample=None, fkey=None, tab="m", fxafter=None)
         fcat_row = tk.Frame(fpane, bg=pl["bg"])
@@ -6931,6 +6954,9 @@ def gui():
                     fcv.create_rectangle(x + 2, y + 2, x + FW + 2, y + FH + 2, fill="#333333", outline="")
                     fcv.create_text(x + FW // 2 + 2, y + FH // 2 + 2, text="...", fill=C_TXT, font=f_small)
                 fcv.create_text(x + 5, y + FH + 6, anchor="nw", text=(sh if len(sh) <= 20 else sh[:18] + ".."), fill=FGT, font=f_small)
+            if not cards:
+                fcv.create_text(135, 20, anchor="n", width=250, fill=MUT, font=f_small,
+                                text="No plug-in looks yet. Click Open folder, drop .cube LUT files in it, then click My looks again.")
             fcv.configure(scrollregion=(0, 0, 270, max(((len(cards) + 1) // 2) * FCH, 10)))
 
         def fx_thumbs():
@@ -6965,12 +6991,22 @@ def gui():
                 q.put(("call", lambda: P.update(fbusy=False)))
             threading.Thread(target=work, daemon=True).start()
 
+        def open_plugin_folder():
+            try:
+                FX_PLUGIN_DIR.mkdir(parents=True, exist_ok=True)
+                os.startfile(str(FX_PLUGIN_DIR))  # noqa: S606
+            except (OSError, AttributeError):
+                messagebox.showinfo(APP, f"Put your .cube files in:\n{FX_PLUGIN_DIR}", parent=win)
+
         def set_cat(cat):
+            if cat == "plugins":
+                fx_scan_plugins()
             P["fcat"] = cat
             for w_ in fcat_row.winfo_children():
                 w_.destroy()
             for i, (cid, lab) in enumerate(FCATS):
                 flat_btn(fcat_row, lab, lambda c_=cid: set_cat(c_), "gold" if cid == cat else "ghost", font=f_small, bgkey="bg").grid(row=i // 2, column=i % 2, padx=(0, 6), pady=(0, 4), sticky="w")
+            flat_btn(fcat_row, "Open folder", open_plugin_folder, "ghost", font=f_small, bgkey="bg").grid(row=2, column=1, padx=(0, 6), pady=(0, 4), sticky="w")
             fcv.yview_moveto(0)
             fdraw()
             fx_thumbs()
