@@ -1364,6 +1364,11 @@ def tl_graph(p, infos, canvas):
                     continue
                 aclips.append(c)
     total = max(tl_end(p), 0.1)
+    trk = {c["id"]: t for t in p["tracks"] for c in t["clips"]}
+    byid = {c["id"]: c for t in p["tracks"] for c in t["clips"]}
+
+    def tvol(t):
+        return max(0.0, float(t.get("vol", 100))) / 100.0
     srcs = []
     for c in vclips + aclips:
         if c["src"] not in srcs:
@@ -1406,12 +1411,15 @@ def tl_graph(p, infos, canvas):
         ch = [f"trim=start={c['in']:.3f}:duration={c['dur']:.3f}", "setpts=PTS-STARTPTS", f"fps={fps}",
               f"scale={2 * round(W * sc / 2)}:{2 * round(H * sc / 2)}:force_original_aspect_ratio=decrease", "setsar=1"]
         fi, fo = float(c.get("fi", 0) or 0), float(c.get("fo", 0) or 0)
-        if fi > 0 or fo > 0:
+        op = min(max(float(trk[c["id"]].get("op", 100)), 0.0), 100.0) / 100.0
+        if fi > 0 or fo > 0 or op < 0.999:
             ch.append("format=yuva420p")
             if fi > 0:
                 ch.append(f"fade=t=in:st=0:d={min(fi, c['dur']):.3f}:alpha=1")
             if fo > 0:
                 ch.append(f"fade=t=out:st={max(0.0, c['dur'] - fo):.3f}:d={min(fo, c['dur']):.3f}:alpha=1")
+            if op < 0.999:
+                ch.append(f"colorchannelmixer=aa={op:.3f}")
         ch.append(f"setpts=PTS+{c['pos']:.3f}/TB")
         fc.append(f"[{vlab[c['id']]}]" + ",".join(ch) + f"[cv{n}]")
         nxt = f"b{n + 1}"
@@ -1422,7 +1430,14 @@ def tl_graph(p, infos, canvas):
     fc.append(f"[{prev}]format=yuv420p[v]")
     for n, c in enumerate(aclips):
         ch = [f"atrim=start={c['in']:.3f}:duration={c['dur']:.3f}", "asetpts=PTS-STARTPTS", "aresample=48000", "aformat=channel_layouts=stereo"]
-        vol = max(0.0, float(c.get("vol", 100))) / 100.0
+        vol = max(0.0, float(c.get("vol", 100))) / 100.0 * tvol(trk[c["id"]])
+        if trk[c["id"]]["kind"] == "v":
+            vol *= tvol(trk[c["id"]])
+        elif c.get("g"):
+            for x in byid.values():  # the volume of the video's track also covers its linked sound
+                if x.get("g") == c["g"] and trk[x["id"]]["kind"] == "v":
+                    vol *= tvol(trk[x["id"]])
+                    break
         if abs(vol - 1.0) > 0.001:
             ch.append(f"volume={vol:.3f}")
         fi, fo = float(c.get("fi", 0) or 0), float(c.get("fo", 0) or 0)
@@ -5988,7 +6003,7 @@ def gui():
         win.geometry("1240x820")
         win.minsize(900, 600)
         P = {"p": tl_new(), "sel": None, "t": 0.0, "pps": 40.0, "undo": [], "redo": [], "snap": True, "play": None, "drag": None,
-             "px": {}, "peaks": {}, "thumbs": {}, "imgs": {}, "infos": {}, "pv": None, "pvkey": None, "path": None, "busy": False, "pool": [], "mth": {}, "msel": None, "mdrag": None}
+             "px": {}, "peaks": {}, "thumbs": {}, "imgs": {}, "infos": {}, "pv": None, "pvkey": None, "path": None, "busy": False, "pool": [], "mth": {}, "msel": None, "mdrag": None, "tsel": None}
         ROW = {"v": 66, "a": 56}
         HEAD_W, RULER_H = 168, 28
         pl = pal()
@@ -6174,7 +6189,7 @@ def gui():
                     xa, ya, xb, yb = max(0, x0), max(0, y0), min(pw, x0 + nw), min(ph, y0 + nh)
                     if xb <= xa or yb <= ya:
                         continue
-                    al = 1.0
+                    al = min(max(float(tr.get("op", 100)), 0.0), 100.0) / 100.0
                     fi, fo = float(c.get("fi", 0) or 0), float(c.get("fo", 0) or 0)
                     if fi > 0:
                         al = min(al, (t - c["pos"]) / fi)
@@ -6246,7 +6261,17 @@ def gui():
                 tr = P["p"]["tracks"][i]
                 cv.create_rectangle(0, ytop, x_of(end), ytop + h, fill=C_ROW, outline="")
                 head.create_rectangle(0, ytop, HEAD_W, ytop + h, fill=C_ROW, outline="")
-                head.create_text(8, ytop + 6, anchor="nw", text=tr["name"], fill=FGT, font=f_small)
+                if P["tsel"] == tr["name"]:
+                    head.create_rectangle(0, ytop, 4, ytop + h, fill=GOLD, outline="")
+                    head.create_rectangle(1, ytop, HEAD_W - 1, ytop + h, outline=GOLD, width=1)
+                head.create_text(10, ytop + 6, anchor="nw", text=tr["name"], fill=FGT, font=f_small)
+                extra = []
+                if abs(float(tr.get("vol", 100)) - 100) > 0.5:
+                    extra.append("vol %d%%" % round(float(tr.get("vol", 100))))
+                if abs(float(tr.get("op", 100)) - 100) > 0.5:
+                    extra.append("opacity %d%%" % round(float(tr.get("op", 100))))
+                if extra:
+                    head.create_text(10, ytop + 24, anchor="nw", text="  ".join(extra), fill=GOLD, font=f_small)
                 for bi, (key, off, on_t) in enumerate((("hide", "Hide", "Unhide"), ("mute", "Mute", "Unmute"))):
                     bx = 8 + bi * 74
                     on = bool(tr.get(key))
@@ -6343,6 +6368,7 @@ def gui():
                 changed()
                 return
             P["sel"] = c["id"]
+            P["tsel"] = P["p"]["tracks"][ti]["name"]
             xa, xb = x_of(c["pos"]), x_of(c["pos"] + c["dur"])
             mode = "l" if abs(x - xa) <= 7 else ("r" if abs(x - xb) <= 7 else "m")
             P["drag"] = {"mode": mode, "id": c["id"], "x": x, "pos": c["pos"], "snap0": json.dumps(P["p"]), "moved": False, "ti": ti}
@@ -6437,6 +6463,10 @@ def gui():
                         snapshot()
                         P["p"]["tracks"].pop(i)
                         changed()
+                    else:
+                        P["tsel"] = tr["name"]
+                        redraw()
+                        fill_props()
                     return
         head.bind("<ButtonPress-1>", h_press)
         head.bind("<MouseWheel>", lambda e: yview("scroll", -1 if e.delta > 0 else 1, "units"))
@@ -6788,7 +6818,60 @@ def gui():
         r_ += 1
         ttk.Label(props, text="Press Enter after typing a number.", style="Muted.TLabel", wraplength=225).grid(row=r_, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
+        tv_ = {k: tk.StringVar() for k in ("vol", "op")}
+        ttk.Separator(props).grid(row=r_ + 1, column=0, columnspan=2, sticky="ew", pady=(10, 6))
+        tname = ttk.Label(props, text="Track", wraplength=225, justify="left")
+        tname.grid(row=r_ + 2, column=0, columnspan=2, sticky="w")
+        tpf = {}
+        for k_, (key, lab) in enumerate((("vol", "Track volume (%)"), ("op", "Track opacity (%)"))):
+            tpf[key] = (ttk.Label(props, text=lab), ttk.Entry(props, textvariable=tv_[key], width=9))
+            tpf[key][0].grid(row=r_ + 3 + k_, column=0, sticky="w", pady=2)
+            tpf[key][1].grid(row=r_ + 3 + k_, column=1, sticky="e", pady=2)
+
+        def sel_track():
+            return next((t_ for t_ in P["p"]["tracks"] if t_["name"] == P["tsel"]), None)
+
+        def fill_track():
+            t_ = sel_track()
+            P["busy"] = True
+            try:
+                if t_ is None:
+                    tname.configure(text="Track: click a track name")
+                    for key, (a_, b_) in tpf.items():
+                        tv_[key].set("")
+                        b_.state(["disabled"])
+                    return
+                tname.configure(text="Track: " + t_["name"])
+                for key, (a_, b_) in tpf.items():
+                    b_.state(["!disabled"] if (key == "vol" or t_["kind"] == "v") else ["disabled"])
+                    tv_[key].set(("%.1f" % float(t_.get(key, 100))).rstrip("0").rstrip(".") if (key == "vol" or t_["kind"] == "v") else "")
+            finally:
+                P["busy"] = False
+
+        def apply_track(*_):
+            t_ = sel_track()
+            if t_ is None or P["busy"]:
+                return
+            new = {}
+            for key in ("vol", "op"):
+                try:
+                    v_ = float(tv_[key].get())
+                except ValueError:
+                    continue
+                if key == "op" and t_["kind"] != "v":
+                    continue
+                new[key] = min(max(v_, 0.0), 200.0 if key == "vol" else 100.0)
+            if all(abs(float(t_.get(k_, 100)) - v_) < 1e-6 for k_, v_ in new.items()):
+                return
+            snapshot()
+            t_.update(new)
+            changed()
+        for key in tpf:
+            tpf[key][1].bind("<Return>", apply_track)
+            tpf[key][1].bind("<FocusOut>", apply_track)
+
         def fill_props():
+            fill_track()
             c = sel_clip()
             P["busy"] = True
             try:
