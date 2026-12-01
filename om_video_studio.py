@@ -7418,7 +7418,8 @@ def gui():
         unl_btn = ttk.Button(props, text="Unlink picture and sound", command=unlink)
         unl_btn.grid(row=r_, column=0, columnspan=2, sticky="w", pady=(6, 0))
         r_ += 1
-        ttk.Label(props, text="Press Enter after typing a number.", style="Muted.TLabel", wraplength=225).grid(row=r_, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        hint_lab = ttk.Label(props, text="Press Enter after typing a number.", style="Muted.TLabel", wraplength=225)
+        hint_lab.grid(row=r_, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         fxbox = ttk.Frame(props)
         fxbox.grid(row=60, column=0, columnspan=2, sticky="ew", pady=(10, 0))
@@ -7543,7 +7544,13 @@ def gui():
             c = sel_clip()
             P["busy"] = True
             try:
-                if c is None or c["media"] == "f":
+                isf = c is not None and c["media"] == "f"  # an effect clip only needs Starts at / Length and its own settings, so the rest is hidden to keep the settings in view
+                for k, (a_, b_) in pf.items():
+                    for w_ in (a_, b_):
+                        (w_.grid_remove if (isf and k not in ("pos", "dur")) else w_.grid)()
+                for w_ in (own_cb, unl_btn, hint_lab):
+                    (w_.grid_remove if isf else w_.grid)()
+                if not isf:
                     fxbox.grid_remove()
                 if c is None:
                     pname.configure(text="Nothing selected")
