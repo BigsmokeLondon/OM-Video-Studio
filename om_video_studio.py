@@ -6852,15 +6852,37 @@ def gui():
         ttk.Label(props, text="Press Enter after typing a number.", style="Muted.TLabel", wraplength=225).grid(row=r_, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         tv_ = {k: tk.StringVar() for k in ("vol", "op")}
-        tname = ttk.Label(tbar, text="Track: click a track name", width=24)
+        tname = ttk.Label(tbar, text="Track: click a track name", width=20)
         tname.pack(side="left", padx=(14, 6))
-        tpf = {}
-        for key, lab in (("vol", "Volume %"), ("op", "Opacity %")):
+        tpf, tsl = {}, {}
+        slid = {"snap": False}
+
+        def slide(key, v):
+            t_ = sel_track()
+            if t_ is None or P["busy"]:
+                return
+            if not slid["snap"]:
+                snapshot()
+                slid["snap"] = True
+            t_[key] = round(float(v))
+            P["busy"] = True
+            try:
+                tv_[key].set(str(int(round(float(v)))))
+            finally:
+                P["busy"] = False
+            P["pvkey"] = None
+            redraw()
+            show_preview()
+        for key, lab, hi in (("vol", "Volume %", 200), ("op", "Opacity %", 100)):
             la_ = ttk.Label(tbar, text=lab)
-            en_ = ttk.Entry(tbar, textvariable=tv_[key], width=6)
+            en_ = ttk.Entry(tbar, textvariable=tv_[key], width=5)
+            sc_ = ttk.Scale(tbar, from_=0, to=hi, length=110, orient="horizontal", command=lambda v, k=key: slide(k, v))
+            sc_.bind("<ButtonRelease-1>", lambda e: slid.update(snap=False))
             la_.pack(side="left", padx=(8, 3))
-            en_.pack(side="left")
+            sc_.pack(side="left")
+            en_.pack(side="left", padx=(4, 0))
             tpf[key] = (la_, en_)
+            tsl[key] = sc_
 
         def sel_track():
             return next((t_ for t_ in P["p"]["tracks"] if t_["name"] == P["tsel"]), None)
@@ -6874,10 +6896,14 @@ def gui():
                     for key, (a_, b_) in tpf.items():
                         tv_[key].set("")
                         b_.state(["disabled"])
+                        tsl[key].state(["disabled"])
                     return
                 tname.configure(text="Track: " + t_["name"])
                 for key, (a_, b_) in tpf.items():
-                    b_.state(["!disabled"] if (key == "vol" or t_["kind"] == "v") else ["disabled"])
+                    usable = key == "vol" or t_["kind"] == "v"
+                    b_.state(["!disabled"] if usable else ["disabled"])
+                    tsl[key].state(["!disabled"] if usable else ["disabled"])
+                    tsl[key].set(float(t_.get(key, 100)))
                     tv_[key].set(("%.1f" % float(t_.get(key, 100))).rstrip("0").rstrip(".") if (key == "vol" or t_["kind"] == "v") else "")
             finally:
                 P["busy"] = False
