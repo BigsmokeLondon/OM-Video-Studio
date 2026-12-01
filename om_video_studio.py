@@ -6032,7 +6032,7 @@ def gui():
         top = tk.Frame(win, bg=pl["bg"])
         top.pack(fill="x", padx=8, pady=8)
         mid = ttk.Frame(win)
-        mid.pack(fill="both", expand=True)
+        pass
         mid.columnconfigure(1, weight=1)
         mid.rowconfigure(0, weight=1)
         stage = tk.Frame(mid, bg="#101010")
@@ -6046,9 +6046,9 @@ def gui():
         props.grid(row=0, column=2, sticky="ns", padx=(4, 8), pady=4)
         props.grid_propagate(False)
         tbar = tk.Frame(win, bg=pl["bg"])
-        tbar.pack(fill="x", padx=8, pady=(0, 4))
+        pass
         tl_frame = tk.Frame(win, bg=pl["bg"])
-        tl_frame.pack(fill="x", padx=8, pady=(2, 8))
+        pass
         head = tk.Canvas(tl_frame, width=HEAD_W, height=200, bg=C_BG, highlightthickness=0)
         head.grid(row=0, column=0, sticky="ns")
         cv = tk.Canvas(tl_frame, height=200, bg=C_BG, highlightthickness=0, cursor="arrow")
@@ -6063,7 +6063,10 @@ def gui():
         cv.configure(xscrollcommand=hs.set, yscrollcommand=vs.set)
         tl_frame.columnconfigure(1, weight=1)
         sbar = tk.Frame(win, bg=pl["bg"])
-        sbar.pack(fill="x", padx=10, pady=(0, 8))
+        sbar.pack(side="bottom", fill="x", padx=10, pady=(0, 8))
+        tl_frame.pack(side="bottom", fill="x", padx=8, pady=(2, 4))
+        tbar.pack(side="bottom", fill="x", padx=8, pady=(0, 4))
+        mid.pack(side="top", fill="both", expand=True)
         status = ttk.Label(sbar, text="Add clips with the buttons above, drag them to move, drag their ends to trim, press S to split.", style="Muted.TLabel")
         status.pack(side="left", fill="x", expand=True)
         stop_btn = flat_btn(sbar, "Stop export", lambda: (cancel.set(), status.configure(text="Stopping the export...")), bgkey="bg")
@@ -6830,9 +6833,9 @@ def gui():
         pv = {k: tk.StringVar() for k in ("pos", "dur", "vol", "fi", "fo", "x", "y", "sc")}
         own_sound = tk.BooleanVar(value=True)
         pf = {}
-        r_ = 0
+        r_ = 4
         pname = ttk.Label(props, text="Nothing selected", wraplength=225, justify="left")
-        pname.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        pname.grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 6))
         for key, lab in (("pos", "Starts at (s)"), ("dur", "Length (s)"), ("vol", "Volume (%)"), ("fi", "Fade in (s)"), ("fo", "Fade out (s)"),
                          ("x", "Across (%)"), ("y", "Down (%)"), ("sc", "Size (%)")):
             r_ += 1
@@ -6849,14 +6852,14 @@ def gui():
         ttk.Label(props, text="Press Enter after typing a number.", style="Muted.TLabel", wraplength=225).grid(row=r_, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         tv_ = {k: tk.StringVar() for k in ("vol", "op")}
-        ttk.Separator(props).grid(row=r_ + 1, column=0, columnspan=2, sticky="ew", pady=(10, 6))
+        ttk.Separator(props).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 6))
         tname = ttk.Label(props, text="Track", wraplength=225, justify="left")
-        tname.grid(row=r_ + 2, column=0, columnspan=2, sticky="w")
+        tname.grid(row=0, column=0, columnspan=2, sticky="w")
         tpf = {}
         for k_, (key, lab) in enumerate((("vol", "Track volume (%)"), ("op", "Track opacity (%)"))):
             tpf[key] = (ttk.Label(props, text=lab), ttk.Entry(props, textvariable=tv_[key], width=9))
-            tpf[key][0].grid(row=r_ + 3 + k_, column=0, sticky="w", pady=2)
-            tpf[key][1].grid(row=r_ + 3 + k_, column=1, sticky="e", pady=2)
+            tpf[key][0].grid(row=1 + k_, column=0, sticky="w", pady=2)
+            tpf[key][1].grid(row=1 + k_, column=1, sticky="e", pady=2)
 
         def sel_track():
             return next((t_ for t_ in P["p"]["tracks"] if t_["name"] == P["tsel"]), None)
