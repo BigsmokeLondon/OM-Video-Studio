@@ -1347,7 +1347,7 @@ def tl_new():
 
 
 def tl_end(p):
-    return max([c["pos"] + c["dur"] for t in p["tracks"] for c in t["clips"]] or [0.0])
+    return max([c["pos"] + c["dur"] for t in p["tracks"] if t["kind"] != "f" for c in t["clips"]] or [0.0])
 
 
 def tl_parse(text):
@@ -1356,7 +1356,7 @@ def tl_parse(text):
         p = json.loads(text)
         assert isinstance(p, dict) and isinstance(p["tracks"], list)
         for t in p["tracks"]:
-            assert t["kind"] in ("v", "a")
+            assert t["kind"] in ("v", "a", "f")
             for c in t["clips"]:
                 c["pos"], c["dur"], c["in"] = float(c["pos"]), float(c["dur"]), float(c.get("in", 0))
                 assert c["dur"] > 0
@@ -1482,7 +1482,26 @@ def tl_graph(p, infos, canvas):
         y = f"(H-h)/2+H*{float(c.get('y', 0)) / 100:.4f}"
         fc.append(f"[{prev}][cv{n}]overlay=x='{x}':y='{y}':enable='between(t,{c['pos']:.3f},{c['pos'] + c['dur']:.3f})':eof_action=pass:format=auto[{nxt}]")
         prev = nxt
-    fc.append(f"[{prev}]format=yuv420p[v]")
+    fc.append(f"[{prev}]format=yuv420p[vb]")
+    cur = "vb"
+    fxn = 0
+    for t in p["tracks"][::-1]:  # lower effect tracks first, so the top track is applied last
+        if t["kind"] != "f" or t.get("hide"):
+            continue
+        for c in sorted(t["clips"], key=lambda c: c["pos"]):
+            ent = next((e for e in FX.get(c.get("fx"), []) if e[0] == c.get("fxn") and e[3] is not None), None)
+            if ent is None:
+                continue
+            a_ = min(100, max(0, float(c.get("amt", ent[1])))) / 100.0
+            b_ = min(100, max(0, float(c.get("amt2", ent[2])))) / 100.0
+            g = ent[3](a_, b_, W, H, str(c.get("colour") or "Red")).replace("{i}", f"[fxi{fxn}]").replace("{o}", f"[fxo{fxn}]")
+            g = re.sub(r"\[([A-Za-z]\w*)\](?!_)", lambda m_: m_.group(0) if m_.group(1).startswith(("fxi", "fxo")) else f"[{m_.group(1)}_x{fxn}]", g)
+            fc.append(f"[{cur}]split=2[fxb{fxn}][fxi{fxn}]")
+            fc.append(g)
+            fc.append(f"[fxb{fxn}][fxo{fxn}]overlay=enable='between(t,{c['pos']:.3f},{c['pos'] + c['dur']:.3f})':format=auto[fxc{fxn}]")
+            cur = f"fxc{fxn}"
+            fxn += 1
+    fc.append(f"[{cur}]null[v]")
     for n, c in enumerate(aclips):
         ch = [f"atrim=start={c['in']:.3f}:duration={c['dur']:.3f}", "asetpts=PTS-STARTPTS", "aresample=48000", "aformat=channel_layouts=stereo"]
         vol = max(0.0, float(c.get("vol", 100))) / 100.0 * tvol(trk[c["id"]])
@@ -1551,7 +1570,7 @@ def tl_track_end(track):
 
 
 def _tl_name(p, kind):
-    word = "Video " if kind == "v" else "Audio "
+    word = {"v": "Video ", "a": "Audio ", "f": "Effects "}[kind]
     used = [int(t["name"][len(word):]) for t in p["tracks"] if t["name"].startswith(word) and t["name"][len(word):].isdigit()]
     return word + str(max(used or [0]) + 1)
 
@@ -1577,11 +1596,30 @@ def tl_add_track(p, kind, at=None, pair=True):
     """A new video track goes on top with its own audio track right under it; a new audio track goes at the bottom."""
     t = {"kind": kind, "name": _tl_name(p, kind), "hide": False, "mute": False, "clips": []}
     if at is None:
-        at = 0 if kind == "v" else len(p["tracks"])
+        at = 0 if kind in ("v", "f") else len(p["tracks"])
     p["tracks"].insert(at, t)
     if kind == "v" and pair:
         tl_pair_audio(p, t)
     return t
+
+
+def tl_add_fx(p, tool, name, pos, dur=3.0, track=None):
+    """Put an effect clip (colour grade, look, stylise, fix-up) on an effects track at pos. Returns the clip, or None if the effect is unknown."""
+    ent = next((e for e in FX.get(tool, []) if e[0] == name and e[3] is not None), None)
+    if ent is None:
+        return None
+    pos = max(0.0, pos)
+    cands = [t for t in p["tracks"] if t["kind"] == "f"]
+    if track is not None and track in cands:
+        cands.remove(track)
+        cands.insert(0, track)
+    tr = next((t for t in cands if tl_free(t, pos, dur)), None)
+    if tr is None:
+        tr = tl_add_track(p, "f")
+    c = {"id": tl_id(p), "g": 0, "src": "", "media": "f", "in": 0.0, "dur": float(dur), "sd": 0.0, "pos": pos, "vol": 100, "vm": False,
+         "fi": 0.0, "fo": 0.0, "x": 0.0, "y": 0.0, "sc": 100, "fx": tool, "fxn": name, "amt": ent[1], "amt2": ent[2], "colour": "Red"}
+    tr["clips"].append(c)
+    return c
 
 
 def _tl_slot(p, kind, pos, dur, prefer=None):
@@ -1703,7 +1741,7 @@ def tl_trim(p, cid, side, t):
         return False
     ids = {x["id"] for x in grp}
     if side == "l":
-        d = min(max(t - c["pos"], -min(x["in"] for x in grp), -min(x["pos"] for x in grp)), c["dur"] - 0.1)
+        d = min(max(t - c["pos"], -min(1e9 if x["media"] == "f" else x["in"] for x in grp), -min(x["pos"] for x in grp)), c["dur"] - 0.1)
     else:
         room = [x["sd"] - (x["in"] + x["dur"]) for x in grp if x.get("sd")]
         d = max(min(t - (c["pos"] + c["dur"]), min(room) if room else 1e9), 0.1 - c["dur"])
