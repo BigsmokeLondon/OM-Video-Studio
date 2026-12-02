@@ -1842,7 +1842,7 @@ def tl_mark(p, t):
     return "added"
 
 
-@op("Combine", "timeline", "Timeline (multi-track video and audio editor)",
+@op("Combine", "timeline", "Timeline AV Studio (multi-track video, audio and effects)",
     [O("project", "Project", "text", ""), O("canvas", "Picture size", "choice", TL_CANVAS[0], TL_CANVAS)],
     tip="Lay clips on video and audio tracks, trim, split, fade and mix them, then export one video.")
 def b_timeline(o, c):
@@ -4742,7 +4742,7 @@ TOOL_DOCS = {
     "watermark": "Put your logo on a video. Choose the logo picture (PNG with transparency works best), where it goes, how wide it is as a percentage of the video, its opacity and the margin.",
     "pip": "Show a small video in the corner of a bigger one (picture-in-picture). Choose the small video, its corner, its size as a percentage of the main video and the margin.",
     "grid": "Put several videos on screen at once: side by side, stacked, or in a 2-column grid. Add the clips in the dialog; the sound comes from the first video.",
-    "timeline": "A multi-track editor: add video, photos and audio to tracks, drag clips to move them, drag their ends to trim, press S to split at the red line. Each clip has its own volume, fades, position and size, so you can layer a small picture over a big one. Preview follows the red line; Export mixes everything into one video. The Effects tab on the left holds every colour and effect tool as cards: double-click one or drag it onto an Effects track, then drag its ends to stretch it over the part of the video you want. Drop .cube colour looks into the Effects folder (Open folder button) to add your own.",
+    "timeline": "Timeline AV Studio is a multi-track editor: add video, photos and audio to tracks, drag clips to move them, drag their ends to trim, press S to split at the red line. Each clip has its own volume, fades, position and size, so you can layer a small picture over a big one. Preview follows the red line; Export mixes everything into one video. The Effects tab on the left holds every colour and effect tool as cards: double-click one or drag it onto an Effects track, then drag its ends to stretch it over the part of the video you want. Drop .cube colour looks into the Effects folder (Open folder button) to add your own.",
     "crossfade": "Join clips with a transition between them. Choose the transition length and a style such as fade, dissolve, fade to black, wipe, slide or circle open. Each clip must be longer than the transition.",
     "slideshow": "Turn photos into a video with an optional slow zoom (Ken Burns) effect. Add photos or a folder, choose seconds per photo, effect, video size, crossfade length and optional music.",
     # ---- Text & Subtitles
@@ -6232,7 +6232,7 @@ def gui():
                 state["tl_win"] = None
         win = tk.Toplevel(root)
         state["tl_win"] = win
-        win.title("Timeline - multi-track video and audio")
+        win.title("Timeline AV Studio - multi-track video, audio and effects")
         win.geometry("1240x820")
         win.minsize(900, 600)
         P = {"p": tl_new(), "sel": None, "t": 0.0, "pps": 40.0, "undo": [], "redo": [], "snap": True, "play": None, "drag": None,
@@ -6255,7 +6255,7 @@ def gui():
             ll.pack(side="left", padx=(14, 4), pady=4)
         except tk.TclError:
             pass
-        tk.Label(hb, text="Timeline", bg=BRAND_BG, fg=BRAND_FG, font=f_brand).pack(side="left", padx=(8, 8), pady=8)
+        tk.Label(hb, text="Timeline AV Studio", bg=BRAND_BG, fg=BRAND_FG, font=f_brand).pack(side="left", padx=(8, 8), pady=8)
         tk.Label(hb, text="Combine  \u203A  multi-track video and audio", bg=BRAND_BG, fg="#9fb6cf", font=f_small).pack(side="left", pady=(10, 4))
         try:
             _st = ttk.Style(win)
