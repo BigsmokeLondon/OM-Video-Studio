@@ -6138,13 +6138,16 @@ def gui():
         q.put(("log", msg))
 
     # 'Open output folder' button (Explorer / xdg-open / open).
+    def open_folder_path(d):
+        if os.name == "nt":
+            os.startfile(d)  # noqa: S606
+        else:
+            subprocess.Popen(["open" if IS_MAC else "xdg-open", d])
+
     def open_folder():
         d = state["outdir"]
         if d and os.path.isdir(d):
-            if os.name == "nt":
-                os.startfile(d)  # noqa: S606
-            else:
-                subprocess.Popen(["open" if IS_MAC else "xdg-open", d])
+            open_folder_path(d)
 
     # Heart of thread safety: worker threads never touch Tk. They put tuples on the
     #  queue `q` - ('log', text), ('prog', fraction), ('info', text), ('call', fn),
@@ -6290,6 +6293,16 @@ def gui():
         status = ttk.Label(sbar, text="Add clips with the buttons above, drag them to move, drag their ends to trim, press S to split.", style="Muted.TLabel")
         status.pack(side="left", fill="x", expand=True)
         stop_btn = flat_btn(sbar, "Stop export", lambda: (cancel.set(), status.configure(text="Stopping the export...")), bgkey="bg")
+        def open_out():
+            d = state.get("outdir") or out_var.get().strip()
+            if not (d and os.path.isdir(d)):
+                first_ = next((c["src"] for t_ in P["p"]["tracks"] for c in t_["clips"] if c["media"] in ("v", "i")), None)
+                d = os.path.dirname(first_) if first_ else ""
+            if d and os.path.isdir(d):
+                open_folder_path(d)
+            else:
+                status.configure(text="No output folder yet. Export first, or choose one in the main window.")
+        flat_btn(sbar, "Open output folder", open_out, bgkey="bg").pack(side="right", padx=(8, 0))
         xbar = ttk.Progressbar(sbar, orient="horizontal", length=260, mode="determinate", maximum=1000)
         xpct = ttk.Label(sbar, text="", style="Muted.TLabel", width=6)
         P["xwas"] = False
