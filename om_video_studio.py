@@ -6156,7 +6156,7 @@ def gui():
         and put the cursor in the Input box instead of opening the option window. Operations that let you list their own
         clips/photos inside their window (join, crossfade, slideshow: folder_one) may start with an empty Input box."""
         p = path_var.get().strip().strip('"')
-        if not spec.get("folder_one") and not current_multi() and not (p and os.path.exists(p)):
+        if not spec.get("folder_one") and spec["id"] != "timeline" and not current_multi() and not (p and os.path.exists(p)):
             if not play_alert():  # standard Windows / macOS alert sound
                 root.bell()
             ent.focus_set()
