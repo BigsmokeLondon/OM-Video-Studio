@@ -1371,10 +1371,44 @@ def tl_parse(text):
             assert t["kind"] in ("v", "a", "f")
             for c in t["clips"]:
                 c["pos"], c["dur"], c["in"] = float(c["pos"]), float(c["dur"]), float(c.get("in", 0))
+                c["spd"] = min(max(float(c.get("spd", 1.0) or 1.0), 0.1), 8.0)
                 assert c["dur"] > 0
         return p
     except (ValueError, KeyError, TypeError, AssertionError):
         raise ValueError("The timeline project could not be read.")
+
+
+def tl_srct(c, t):
+    """Source time shown at timeline time t for clip c (takes speed and 'play backwards' into account)."""
+    off = t - c["pos"]
+    spd = float(c.get("spd", 1.0) or 1.0)
+    return c["in"] + (c["dur"] - off) * spd if c.get("rev") else c["in"] + off * spd
+
+
+def tl_set_speed(p, cid, spd):
+    """Change the speed of a clip (and its linked sound): 2 = twice as fast, 0.5 = half speed. The clip keeps the same part of the source and
+    gets shorter or longer on the timeline. Returns True if applied (False if the longer clip would run into the next one)."""
+    spd = min(max(float(spd), 0.1), 8.0)
+    grp = [x for x in tl_group(p, cid) if x["media"] in ("v", "a")]
+    if not grp:
+        return False
+    ids = {x["id"] for x in tl_group(p, cid)}
+    plan = []
+    for x in grp:
+        nd = x["dur"] * float(x.get("spd", 1.0) or 1.0) / spd
+        xt, _ = tl_find(p, x["id"])
+        if nd < 0.1 or not tl_free(p["tracks"][xt], x["pos"], nd, ids):
+            return False
+        plan.append((x, nd))
+    for x, nd in plan:
+        x["dur"], x["spd"] = nd, spd
+    return True
+
+
+def tl_set_reverse(p, cid, flag):
+    for x in tl_group(p, cid):
+        if x["media"] in ("v", "a"):
+            x["rev"] = bool(flag)
 
 
 def tl_canvas_tag(p):
@@ -1416,7 +1450,8 @@ def tl_window(p, t0, secs):
                 c["fi"] = 0.0
             if e_ < c["pos"] + c["dur"]:
                 c["fo"] = 0.0
-            c["in"] = c["in"] + (s_ - c["pos"])
+            sp_ = float(c.get("spd", 1.0) or 1.0)
+            c["in"] = c["in"] + ((c["pos"] + c["dur"] - e_) if c.get("rev") else (s_ - c["pos"])) * sp_
             c["pos"], c["dur"] = s_ - t0, e_ - s_
             keep.append(c)
         t["clips"] = keep
@@ -1506,7 +1541,13 @@ def tl_graph(p, infos, canvas):
     prev = "b0"
     for n, c in enumerate(vclips):
         sc = max(5.0, float(c.get("sc", 100))) / 100.0
-        ch = [f"trim=start={c['in']:.3f}:duration={c['dur']:.3f}", "setpts=PTS-STARTPTS", f"fps={fps}",
+        sp = float(c.get("spd", 1.0) or 1.0)
+        ch = [f"trim=start={c['in']:.3f}:duration={c['dur'] * sp:.3f}", "setpts=PTS-STARTPTS"]
+        if c.get("rev"):
+            ch.append("reverse")
+        if abs(sp - 1.0) > 0.001:
+            ch.append(f"setpts=PTS/{sp:.4f}")
+        ch += [f"fps={fps}",
               f"scale={2 * round(W * sc / 2)}:{2 * round(H * sc / 2)}:force_original_aspect_ratio=decrease", "setsar=1"]
         fi, fo = float(c.get("fi", 0) or 0), float(c.get("fo", 0) or 0)
         hd = hold.get(c["id"], 0.0)
@@ -1578,7 +1619,13 @@ def tl_graph(p, infos, canvas):
             fxn += 1
     fc.append(f"[{cur}]null[v]")
     for n, c in enumerate(aclips):
-        ch = [f"atrim=start={c['in']:.3f}:duration={c['dur']:.3f}", "asetpts=PTS-STARTPTS", "aresample=48000", "aformat=channel_layouts=stereo"]
+        sp = float(c.get("spd", 1.0) or 1.0)
+        ch = [f"atrim=start={c['in']:.3f}:duration={c['dur'] * sp:.3f}", "asetpts=PTS-STARTPTS"]
+        if c.get("rev"):
+            ch.append("areverse")
+        if abs(sp - 1.0) > 0.001:
+            ch.append(atempo(sp))
+        ch += ["aresample=48000", "aformat=channel_layouts=stereo"]
         vol = max(0.0, float(c.get("vol", 100))) / 100.0 * tvol(trk[c["id"]])
         if trk[c["id"]]["kind"] == "v":
             vol *= tvol(trk[c["id"]])
@@ -1831,18 +1878,29 @@ def tl_trim(p, cid, side, t):
     if c is None:
         return False
     ids = {x["id"] for x in grp}
+
+    def room(x, left):  # how far this end can move outwards before the source runs out (timeline seconds)
+        if x["media"] == "f":
+            return 1e9
+        sp = float(x.get("spd", 1.0) or 1.0)
+        before = x["in"] / sp
+        after = (x["sd"] - (x["in"] + x["dur"] * sp)) / sp if x.get("sd") else 1e9
+        return (after if x.get("rev") else before) if left else (before if x.get("rev") else after)
     if side == "l":
-        d = min(max(t - c["pos"], -min(1e9 if x["media"] == "f" else x["in"] for x in grp), -min(x["pos"] for x in grp)), c["dur"] - 0.1)
+        d = min(max(t - c["pos"], -min(room(x, True) for x in grp), -min(x["pos"] for x in grp)), c["dur"] - 0.1)
     else:
-        room = [x["sd"] - (x["in"] + x["dur"]) for x in grp if x.get("sd")]
-        d = max(min(t - (c["pos"] + c["dur"]), min(room) if room else 1e9), 0.1 - c["dur"])
+        d = max(min(t - (c["pos"] + c["dur"]), min(room(x, False) for x in grp)), 0.1 - c["dur"])
     plan = []
     for x in grp:
         xt, _ = tl_find(p, x["id"])
-        npos, ndur, nin = (x["pos"] + d, x["dur"] - d, x["in"] + d) if side == "l" else (x["pos"], x["dur"] + d, x["in"])
+        sp = float(x.get("spd", 1.0) or 1.0)
+        if side == "l":
+            npos, ndur, nin = x["pos"] + d, x["dur"] - d, (x["in"] if x.get("rev") else x["in"] + d * sp)
+        else:
+            npos, ndur, nin = x["pos"], x["dur"] + d, (x["in"] - d * sp if x.get("rev") else x["in"])
         if not tl_free(p["tracks"][xt], npos, ndur, ids):
             return False
-        plan.append((x, npos, ndur, nin))
+        plan.append((x, npos, ndur, max(0.0, nin)))
     for x, npos, ndur, nin in plan:
         x["pos"], x["dur"], x["in"] = npos, ndur, nin
     return True
@@ -1862,7 +1920,11 @@ def tl_split(p, t, only=None):
     for tr, c in todo:
         r = dict(c)
         r["id"] = tl_id(p)
-        r["in"] = c["in"] + (t - c["pos"])
+        sp = float(c.get("spd", 1.0) or 1.0)
+        if c.get("rev"):  # played backwards: the first part is the END of the source
+            c["in"] = c["in"] + (c["dur"] - (t - c["pos"])) * sp
+        else:
+            r["in"] = c["in"] + (t - c["pos"]) * sp
         r["pos"], r["dur"] = t, c["pos"] + c["dur"] - t
         r["fi"], c["fo"] = 0.0, 0.0
         c["dur"] = t - c["pos"]
@@ -6632,7 +6694,7 @@ def gui():
                 for c in tr["clips"]:
                     if not (c["pos"] <= t < c["pos"] + c["dur"]):
                         continue
-                    fr = still(c["src"]) if c["media"] == "i" else src_frame(c["src"], c["in"] + (t - c["pos"]))
+                    fr = still(c["src"]) if c["media"] == "i" else src_frame(c["src"], tl_srct(c, t))
                     if fr is None:
                         continue
                     sc = max(5.0, float(c.get("sc", 100))) / 100.0
@@ -6791,7 +6853,7 @@ def gui():
                         tw = max(30, int(th * 16 / 9))
                         xx = max(xa + 2, x0v - tw)
                         while xx < min(xb - 2, x1v):
-                            im = thumb(c["src"], c["in"] + (xx - xa) / P["pps"], th)
+                            im = thumb(c["src"], tl_srct(c, c["pos"] + (xx - xa) / P["pps"]), th)
                             if im is not None and xx + im.width() <= xb:
                                 cv.create_image(xx, ytop + 2, image=im, anchor="nw", tags=f"c{c['id']}")
                             xx += tw
@@ -6801,7 +6863,7 @@ def gui():
                             mid_y = ytop + h / 2 + 6
                             xx = max(xa, x0v)
                             while xx < min(xb, x1v):
-                                i0 = int((c["in"] + (xx - xa) / P["pps"]) * 20)
+                                i0 = int(tl_srct(c, c["pos"] + (xx - xa) / P["pps"]) * 20)
                                 if 0 <= i0 < len(pk):
                                     amp = min(1.0, float(pk[i0]) * float(c.get("vol", 100)) / 100.0) * (h / 2 - 10)
                                     cv.create_line(xx, mid_y - amp, xx, mid_y + amp, fill="#e5d4ff", tags=f"c{c['id']}")
@@ -7739,13 +7801,14 @@ def gui():
         flat_btn(tbar, "Fit", zoom_fit, bgkey="bg").pack(side="right", padx=(0, 6))
 
         # ---- the properties of the selected clip
-        pv = {k: tk.StringVar() for k in ("pos", "dur", "vol", "fi", "fo", "x", "y", "sc")}
+        pv = {k: tk.StringVar() for k in ("pos", "dur", "spd", "vol", "fi", "fo", "x", "y", "sc")}
+        rev_var = tk.BooleanVar(value=False)
         own_sound = tk.BooleanVar(value=True)
         pf = {}
         r_ = 0
         pname = ttk.Label(props, text="Nothing selected", wraplength=225, justify="left")
         pname.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
-        for key, lab in (("pos", "Starts at (s)"), ("dur", "Length (s)"), ("vol", "Volume (%)"), ("fi", "Fade in (s)"), ("fo", "Fade out (s)"),
+        for key, lab in (("pos", "Starts at (s)"), ("dur", "Length (s)"), ("spd", "Speed (1 = normal)"), ("vol", "Volume (%)"), ("fi", "Fade in (s)"), ("fo", "Fade out (s)"),
                          ("x", "Across (%)"), ("y", "Down (%)"), ("sc", "Size (%)")):
             r_ += 1
             pf[key] = (ttk.Label(props, text=lab), ttk.Entry(props, textvariable=pv[key], width=9))
@@ -7754,6 +7817,9 @@ def gui():
         r_ += 1
         own_cb = ttk.Checkbutton(props, text="Use this video's own sound", variable=own_sound)
         own_cb.grid(row=r_, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        r_ += 1
+        rev_cb = ttk.Checkbutton(props, text="Play backwards", variable=rev_var)
+        rev_cb.grid(row=r_, column=0, columnspan=2, sticky="w", pady=(4, 0))
         r_ += 1
         unl_btn = ttk.Button(props, text="Unlink picture and sound", command=unlink)
         unl_btn.grid(row=r_, column=0, columnspan=2, sticky="w", pady=(6, 0))
@@ -7911,7 +7977,7 @@ def gui():
                 for k, (a_, b_) in pf.items():
                     for w_ in (a_, b_):
                         (w_.grid_remove if (isf and k not in ("pos", "dur")) else w_.grid)()
-                for w_ in (own_cb, unl_btn, hint_lab):
+                for w_ in (own_cb, rev_cb, unl_btn, hint_lab):
                     (w_.grid_remove if isf else w_.grid)()
                 if not isf:
                     fxbox.grid_remove()
@@ -7920,6 +7986,7 @@ def gui():
                     for k, (a_, b_) in pf.items():
                         pv[k].set("")
                         b_.state(["disabled"])
+                    rev_cb.state(["disabled"])
                     own_cb.state(["disabled"])
                     unl_btn.state(["disabled"])
                     return
@@ -7957,10 +8024,12 @@ def gui():
                     return
                 pname.configure(text=Path(c["src"]).name)
                 for k, (a_, b_) in pf.items():
-                    b_.state(["!disabled"] if (k not in ("x", "y", "sc") or c["media"] in ("v", "i")) and (k != "vol" or c["media"] != "i") else ["disabled"])
-                    v = c.get(k, 0) if k not in ("pos", "dur") else c[k]
+                    b_.state(["!disabled"] if (k not in ("x", "y", "sc") or c["media"] in ("v", "i")) and (k != "vol" or c["media"] != "i") and (k != "spd" or c["media"] in ("v", "a")) else ["disabled"])
+                    v = c.get(k, 1.0 if k == "spd" else 0) if k not in ("pos", "dur") else c[k]
                     pv[k].set(("%.2f" % float(v)).rstrip("0").rstrip(".") if v != "" else "")
                 own_sound.set(not c.get("vm"))
+                rev_var.set(bool(c.get("rev")))
+                rev_cb.state(["!disabled"] if c["media"] in ("v", "a") else ["disabled"])
                 own_cb.state(["!disabled"] if c["media"] == "v" else ["disabled"])
                 unl_btn.state(["!disabled"] if c.get("g") else ["disabled"])
             finally:
@@ -7981,6 +8050,13 @@ def gui():
                 tl_move(P["p"], c["id"], max(0.0, vals["pos"]))
             if "dur" in vals and abs(vals["dur"] - c["dur"]) > 1e-6:
                 tl_trim(P["p"], c["id"], "r", c["pos"] + max(0.1, vals["dur"]))
+            if "spd" in vals and c["media"] in ("v", "a") and abs(vals["spd"] - float(c.get("spd", 1.0) or 1.0)) > 1e-6:
+                if not tl_set_speed(P["p"], c["id"], vals["spd"]):
+                    status.configure(text="Not enough room after this clip for the slower speed. Move the next clip first.")
+            if c["media"] in ("v", "a") and bool(c.get("rev")) != rev_var.get():
+                tl_set_reverse(P["p"], c["id"], rev_var.get())
+                if rev_var.get() and c["dur"] * float(c.get("spd", 1.0) or 1.0) > 30:
+                    status.configure(text="Playing backwards holds the whole clip in memory while exporting. Long clips need a lot of RAM: try splitting it first.")
             for k in ("vol", "fi", "fo", "x", "y", "sc"):
                 if k in vals:
                     c[k] = min(max(vals[k], 0.0), 200.0) if k == "vol" else (max(vals[k], 0.0) if k in ("fi", "fo") else vals[k])
@@ -7993,6 +8069,7 @@ def gui():
             pf[k][1].bind("<Return>", apply_props)
             pf[k][1].bind("<FocusOut>", apply_props)
         own_cb.configure(command=apply_props)
+        rev_cb.configure(command=apply_props)
 
         def on_close():
             stop_play()
@@ -12246,6 +12323,9 @@ def selftest():
             tl_add(tp, str(clip), probe(str(clip)), pos=e0, track=v0)  # a second clip straight after the first, to put transitions on the cut
             tl_add_fx(tp, "trans", "Crossfade (the next clip fades in)", e0, 0.8)
             tl_add_fx(tp, "trans", "Dip to black", e0 + 0.5, 0.6)
+            pc_ = next(c_ for c_ in v0["clips"] if c_["media"] == "v" and c_["pos"] >= e0 - 0.01)  # the second clip plays twice as fast and backwards
+            tl_set_speed(tp, pc_["id"], 2.0)
+            tl_set_reverse(tp, pc_["id"], True)
             tx_ = tl_add_fx(tp, "text", "Lower third (name bar)", 0.4, 1.5)
             tx_["text"] = "Selftest: 50% off, it's here"
             raw["project"] = json.dumps(tp)
