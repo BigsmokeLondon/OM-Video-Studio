@@ -1942,6 +1942,21 @@ def tl_delete(p, cid):
                 tr["clips"].remove(x)
 
 
+def tl_ripple_delete(p, cid):
+    """Delete a clip (and its linked sound) and slide the later clips on the same track(s) left to close the gap."""
+    shifts = []
+    for x in tl_group(p, cid):
+        for tr in p["tracks"]:
+            if x in tr["clips"]:
+                shifts.append((tr, x["pos"] + x["dur"], x["dur"]))
+    tl_delete(p, cid)
+    for tr, end, gap in shifts:
+        for c in tr["clips"]:
+            if c["pos"] >= end - 1e-6:
+                c["pos"] = max(0.0, c["pos"] - gap)
+    return len(shifts)
+
+
 def tl_cut_side(p, t, side, only=None):
     """Delete everything left ('l') or right ('r') of time t on the clip(s) under t (just the selected clip if only is given). Returns how many clips changed."""
     done, n = set(), 0
@@ -6896,6 +6911,9 @@ def gui():
             redraw()
             show_preview()
             fill_props()
+            fn_ = P.get("autosave_fn")
+            if fn_:
+                fn_()
 
         # ---- mouse on the timeline
         def clip_at(x, y):
@@ -7458,6 +7476,14 @@ def gui():
             P["sel"] = None
             changed()
 
+        def ripple_delete(*_):
+            if P["sel"] is None:
+                return
+            snapshot()
+            tl_ripple_delete(P["p"], P["sel"])
+            P["sel"] = None
+            changed()
+
         def save_part(kind):
             """Save the selected clip's audio on its own (name_Audio.m4a) or its picture without sound (name_Video.mp4)."""
             c = sel_clip()
@@ -7542,6 +7568,7 @@ def gui():
             m = tk.Menu(win, tearoff=0)
             m.add_command(label="Split here", command=split)
             m.add_command(label="Delete", command=delete)
+            m.add_command(label="Delete and close the gap", command=ripple_delete)
             if c["media"] in ("v", "a"):
                 m.add_separator()
                 m.add_command(label="Save audio only (original + MP3 320k)", command=lambda: save_part("audio"))
@@ -7774,6 +7801,7 @@ def gui():
         flat_btn(top2, "Cut left (Q)", lambda: cut_side("l"), bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top2, "Cut right (W)", lambda: cut_side("r"), bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top2, "Delete", delete, bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(top2, "Delete + close gap", ripple_delete, bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top2, "Save audio", lambda: save_part("audio"), bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top2, "Save video only", lambda: save_part("video"), bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top2, "Mark (M)", mark, bgkey="bg").pack(side="left", padx=(6, 0))
@@ -8082,7 +8110,65 @@ def gui():
         own_cb.configure(command=apply_props)
         rev_cb.configure(command=apply_props)
 
+        # ---- autosave and crash recovery: the project is written to the app's data folder a few seconds after every change; a clean close with
+        # everything saved (or an empty timeline) removes it, so what is left behind is work that was lost to a crash or never saved
+        AUTOSAVE = DATA_DIR / "Timeline autosave.omtl"
+
+        def project_text():
+            P["p"]["canvas"] = canvas_var.get()
+            return json.dumps(P["p"], indent=1)
+
+        def autosave_now():
+            P["as_after"] = None
+            try:
+                if any(t_["clips"] for t_ in P["p"]["tracks"]):
+                    DATA_DIR.mkdir(parents=True, exist_ok=True)
+                    AUTOSAVE.write_text(project_text(), encoding="utf-8")
+                elif AUTOSAVE.exists():
+                    AUTOSAVE.unlink()
+            except (OSError, tk.TclError, ValueError) as e:
+                write_log(f"timeline autosave: {e!r}")
+
+        def autosave_soon():
+            try:
+                if P.get("as_after"):
+                    win.after_cancel(P["as_after"])
+                P["as_after"] = win.after(3000, autosave_now)
+            except tk.TclError:
+                pass
+        P["autosave_fn"] = autosave_soon
+
+        def recover_check():
+            try:
+                if not AUTOSAVE.exists() or any(t_["clips"] for t_ in P["p"]["tracks"]):
+                    return
+                when = time.strftime("%d %b %H:%M", time.localtime(AUTOSAVE.stat().st_mtime))
+                if not messagebox.askyesno(APP, f"A timeline from {when} was not saved (the app may have closed unexpectedly).\n\nBring it back?", parent=win):
+                    AUTOSAVE.unlink()
+                    return
+                p_ = tl_parse(AUTOSAVE.read_text(encoding="utf-8"))
+                gone = sorted({Path(c["src"]).name for t_ in p_["tracks"] for c in t_["clips"] if c["media"] != "f" and not Path(c["src"]).exists()})
+                P["p"], P["sel"], P["undo"], P["redo"] = p_, None, [], []
+                canvas_var.set(p_.get("canvas") or TL_CANVAS[0])
+                changed()
+                zoom_fit()
+                if gone:
+                    messagebox.showwarning(APP, "These files could not be found any more, so their clips will show nothing until you put them back:\n\n" + "\n".join(gone[:8]), parent=win)
+            except (OSError, ValueError, tk.TclError) as e:
+                write_log(f"timeline recover: {e!r}")
+
         def on_close():
+            try:
+                if P.get("as_after"):
+                    win.after_cancel(P["as_after"])
+                saved = P["path"] and Path(P["path"]).exists() and Path(P["path"]).read_text(encoding="utf-8") == project_text()
+                if saved or not any(t_["clips"] for t_ in P["p"]["tracks"]):
+                    if AUTOSAVE.exists():
+                        AUTOSAVE.unlink()
+                else:
+                    autosave_now()
+            except (OSError, tk.TclError, ValueError):
+                pass
             stop_play()
             for px in P["px"].values():
                 px.stop()
@@ -8099,12 +8185,14 @@ def gui():
         win.bind("<space>", lambda e: (toggle_play() if win.focus_get() is not None and "entry" not in str(win.focus_get()).lower() else None))
         win.bind("s", lambda e: split() if "entry" not in str(win.focus_get()).lower() else None)
         win.bind("<Delete>", lambda e: delete() if "entry" not in str(win.focus_get()).lower() else None)
+        win.bind("<Shift-Delete>", lambda e: ripple_delete() if "entry" not in str(win.focus_get()).lower() else None)
         win.bind("q", lambda e: cut_side("l") if "entry" not in str(win.focus_get()).lower() else None)
         win.bind("w", lambda e: cut_side("r") if "entry" not in str(win.focus_get()).lower() else None)
         win.bind("m", lambda e: mark() if "entry" not in str(win.focus_get()).lower() else None)
         win.bind("<Control-z>", undo)
         win.bind("<Control-y>", redo)
         win.bind("<Control-Z>", redo)
+        win.after(600, recover_check)
         show_tab("m")
         changed()
         win.after(200, show_preview)
