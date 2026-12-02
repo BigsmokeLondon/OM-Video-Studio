@@ -7794,7 +7794,7 @@ def gui():
             fxs[key][1].bind("<ButtonPress-1>", lambda e: snapshot())
             fxs[key][1].bind("<ButtonRelease-1>", lambda e: changed())
         zoom_hint = ttk.Label(fxbox, text="Click the picture to choose where it zooms to (the green ring).", style="Muted.TLabel", wraplength=225)
-        zoom_hint.grid(row=4, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        zoom_hint.grid(row=6, column=0, columnspan=3, sticky="w", pady=(2, 0))
         txt_var = tk.StringVar()
         txt_lab = ttk.Label(fxbox, text="Text")
         txt_ent = ttk.Entry(fxbox, textvariable=txt_var, width=22)
