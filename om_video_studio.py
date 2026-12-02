@@ -6902,10 +6902,15 @@ def gui():
                 for c in tr["clips"]:
                     if c["media"] == "f":
                         continue
-                    need_proxy(c)
-                    if c["src"] not in P["pool"]:
-                        P["pool"].append(c["src"])
-                        mthumb_start(c["src"])
+                    try:
+                        if not os.path.exists(c["src"]):
+                            continue  # a file that has gone missing (moved, or its drive is off) must not stop the rest from showing
+                        need_proxy(c)
+                        if c["src"] not in P["pool"]:
+                            P["pool"].append(c["src"])
+                            mthumb_start(c["src"])
+                    except Exception as e:  # noqa: BLE001
+                        write_log(f"timeline: could not load {c['src']}: {e!r}")
             mdraw()
             P["pvkey"] = None
             redraw()
@@ -8127,8 +8132,6 @@ def gui():
                 if any(t_["clips"] for t_ in P["p"]["tracks"]) and meaningful():
                     DATA_DIR.mkdir(parents=True, exist_ok=True)
                     AUTOSAVE.write_text(project_text(), encoding="utf-8")
-                elif AUTOSAVE.exists():
-                    AUTOSAVE.unlink()
             except (OSError, tk.TclError, ValueError) as e:
                 write_log(f"timeline autosave: {e!r}")
 
@@ -8147,21 +8150,27 @@ def gui():
                 if not AUTOSAVE.exists() or any(t_["clips"] for t_ in P["p"]["tracks"]):
                     return False
                 when = time.strftime("%d %b %H:%M", time.localtime(AUTOSAVE.stat().st_mtime))
+                saved_text = AUTOSAVE.read_text(encoding="utf-8")  # read it first: nothing may touch the file while the question is open
                 if not messagebox.askyesno(APP, f"A timeline from {when} was not saved (the app may have closed unexpectedly).\n\nBring it back?", parent=win):
                     AUTOSAVE.unlink()
                     return False
-                p_ = tl_parse(AUTOSAVE.read_text(encoding="utf-8"))
+                p_ = tl_parse(saved_text)
                 gone = sorted({Path(c["src"]).name for t_ in p_["tracks"] for c in t_["clips"] if c["media"] != "f" and not Path(c["src"]).exists()})
                 P["p"], P["sel"], P["undo"], P["redo"] = p_, None, [], []
                 P["recovered"] = True
+                write_log(f"timeline recover: {sum(len(t_['clips']) for t_ in p_['tracks'])} clips from {AUTOSAVE}")
                 canvas_var.set(p_.get("canvas") or TL_CANVAS[0])
                 changed()
                 zoom_fit()
                 if gone:
                     messagebox.showwarning(APP, "These files could not be found any more, so their clips will show nothing until you put them back:\n\n" + "\n".join(gone[:8]), parent=win)
                 return True
-            except (OSError, ValueError, tk.TclError) as e:
-                write_log(f"timeline recover: {e!r}")
+            except Exception as e:  # noqa: BLE001
+                write_log(f"timeline recover failed: {e!r}")
+                try:
+                    messagebox.showwarning(APP, f"The unsaved timeline could not be brought back ({e}).", parent=win)
+                except tk.TclError:
+                    pass
             return False
 
         def on_close():
