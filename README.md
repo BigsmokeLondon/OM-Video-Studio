@@ -3,13 +3,15 @@
 ![O.M. Video Studio demo](docs/images/demo.gif)
 
 Free point-and-click video, audio and image tools for Windows, powered by ffmpeg. Pick a file, press a button. No commands to learn.
-Trim, join, split, convert, compress, extract audio, subtitles, effects, GIFs, thumbnails, one-click social-media export and more (77 operations).
+Trim, join, split, convert, compress, extract audio, subtitles, effects, GIFs, thumbnails, one-click social-media export and more (78 operations).
 
 ## Screenshots
 
 | Pick a tool | One-click social export | Finished |
 |---|---|---|
 | [![Main window](docs/images/main-window.png)](docs/images/main-window.png) | [![Social export](docs/images/social-export.png)](docs/images/social-export.png) | [![Finished run](docs/images/finished-run.png)](docs/images/finished-run.png) |
+
+**New in 1.24.0:** **New tool: Timeline AV Studio** (Combine). A multi-track video, audio and effects editor: add clips to video and audio tracks, drag to move, drag the ends to trim, split at the red line, snap, undo and redo, fades, volume, and picture-in-picture. A left-hand **Effects** tab holds **Transitions** (crossfade, slides, zoom in, dips, flash), **Text** (title, lower third, caption and more, typed in the side panel and placed by clicking the picture), slow **Zoom** in and out to a spot you choose, and all the Looks, Colour, Stylise and Fix-up effects as cards you drop on an Effects track and stretch. Per-clip **Speed** (0.1x to 8x) and **Play backwards**, **Delete + close gap**, **Save audio** (original and MP3 320k) and **Save video only**, platform sizes (TikTok, Instagram, YouTube...), your own colour looks (.cube files) in a **My looks** folder, and **autosave** that offers your timeline back if the app closed unexpectedly. 78 tools in total.
 
 **New in 1.23.0:** **Blur is now a full tool.** Seven kinds of blur (Box, Smooth, Pixelate, Frosted glass, Motion left-right, Motion up-down, Black out), with soft edges. Blur the whole picture as before, or draw rectangles, circles or freehand shapes on the video and blur just those, or everything outside them. A film strip along the bottom sets where each shape starts and ends, and Play preview shows the result in a pop-out window. The old Blur settings give the same result as before. **Four new tools in Effects & Colour, with 45 effects:** Looks (VHS, old film, glitch, film grain, CRT scan lines, camera shake, teal and orange, vintage, neon, noir, strobe, dreamy glow), Colour grading (warmth, tint, vibrance, exposure, shadows, highlights, curves, hue, keep one colour, auto white balance and levels), Stylise (cartoon, sketch, emboss, posterize, painting, edge glow, RGB split, mirror, threshold, thermal) and Fix-ups (banding, flicker, lens distortion, dark video, colour cast, haze, soft skin, and a logo remover where you draw several boxes, each for its own seconds). Every effect has Before and After pictures and a film strip to choose where it applies. 77 tools in total.
 
