@@ -7240,18 +7240,20 @@ def gui():
             if not (d and os.path.isdir(d)):
                 d = os.path.dirname(src)
             stem = os.path.splitext(os.path.basename(src))[0]
-            ext = ".m4a" if kind == "audio" else ".mp4"
             tag = "Audio" if kind == "audio" else "Video"
-            out, n = os.path.join(d, f"{stem}_{tag}{ext}"), 1
-            while os.path.exists(out):
-                n += 1
-                out = os.path.join(d, f"{stem}_{tag}_{n}{ext}")
-            cmd = [FFMPEG, "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", f"{c['in']:.3f}", "-t", f"{c['dur']:.3f}", "-i", src]
-            cmd += (["-vn"] + AAC) if kind == "audio" else (["-map", "0:v:0", "-an"] + vcodec() + ["-pix_fmt", "yuv420p"])
             status.configure(text=f"Saving {tag.lower()} only...")
             state["outdir"] = d
+            seek = ["-ss", f"{c['in']:.3f}", "-t", f"{c['dur']:.3f}", "-i", src]
+            head = [FFMPEG, "-y", "-hide_banner", "-nostdin", "-loglevel", "error"]
 
-            def work():
+            def free(ext):
+                out, n = os.path.join(d, f"{stem}_{tag}{ext}"), 1
+                while os.path.exists(out):
+                    n += 1
+                    out = os.path.join(d, f"{stem}_{tag}_{n}{ext}")
+                return out
+
+            def run1(cmd, out):
                 try:
                     proc = tl_track(subprocess.Popen(cmd + [out], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NO_WINDOW))
                     err = (proc.communicate()[1] or b"").decode("utf-8", "replace")
@@ -7260,7 +7262,30 @@ def gui():
                     ok, err = False, str(e)
                 if not ok:
                     write_log(f"timeline save {tag}: {err[-400:]}")
-                q.put(("call", lambda: status.configure(text=(f"Saved: {out}" if ok else f"Could not save the {tag.lower()}. See the log."))))
+                return ok
+
+            def work():
+                saved = []
+                if kind == "video":
+                    out = free(".mp4")
+                    if run1(head + seek + ["-map", "0:v:0", "-an"] + vcodec() + ["-pix_fmt", "yuv420p"], out):
+                        saved.append(out)
+                else:
+                    codec = ""
+                    try:
+                        codec = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", src],
+                                               capture_output=True, text=True, creationflags=NO_WINDOW, timeout=30).stdout.strip().split(",")[0]
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+                    ext = {"aac": ".m4a", "mp3": ".mp3", "opus": ".opus", "vorbis": ".ogg", "flac": ".flac", "ac3": ".ac3", "eac3": ".eac3", "alac": ".m4a"}.get(codec) or (".wav" if codec.startswith("pcm") else ".mka")
+                    out = free(ext)
+                    if run1(head + seek + ["-vn", "-map", "0:a:0", "-c:a", "copy"], out):  # the original sound, untouched
+                        saved.append(out)
+                    out = free(".mp3")
+                    if run1(head + seek + ["-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", "320k"], out):  # MP3 at its highest quality (320 kbps)
+                        saved.append(out)
+                names = " and ".join(os.path.basename(x) for x in saved)
+                q.put(("call", lambda: status.configure(text=(f"Saved: {names}" if saved else f"Could not save the {tag.lower()}. See the log."))))
             threading.Thread(target=work, daemon=True).start()
 
         def clip_menu(e):
@@ -7277,7 +7302,7 @@ def gui():
             m.add_command(label="Delete", command=delete)
             if c["media"] in ("v", "a"):
                 m.add_separator()
-                m.add_command(label="Save audio only", command=lambda: save_part("audio"))
+                m.add_command(label="Save audio only (original + MP3 320k)", command=lambda: save_part("audio"))
                 if c["media"] == "v":
                     m.add_command(label="Save video only (no sound)", command=lambda: save_part("video"))
             try:
