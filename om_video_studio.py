@@ -6257,6 +6257,27 @@ def gui():
             pass
         tk.Label(hb, text="Timeline AV Studio", bg=BRAND_BG, fg=BRAND_FG, font=f_brand).pack(side="left", padx=(8, 8), pady=8)
         tk.Label(hb, text="Combine  \u203A  multi-track video and audio", bg=BRAND_BG, fg="#9fb6cf", font=f_small).pack(side="left", pady=(10, 4))
+        fav_on = [spec["id"] in settings.get("favs", [])]
+        fav_lbl = tk.Label(hb, text="", bg=BRAND_BG, fg=GOLD, font=(UI_FONT, 11), cursor="hand2")
+        fav_lbl.pack(side="right", padx=14)
+
+        def fav_show():
+            fav_lbl.config(text=("\u2605  In favourites" if fav_on[0] else "\u2606  Add to favourites"))
+
+        def fav_toggle(_e=None):
+            fav_on[0] = not fav_on[0]
+            favs = [i for i in settings.get("favs", []) if i != spec["id"]]
+            if fav_on[0]:
+                favs.append(spec["id"])
+            settings["favs"] = favs
+            save_settings(settings)
+            fav_show()
+            try:
+                build_cat("Favourites")
+            except Exception:
+                pass
+        fav_lbl.bind("<Button-1>", fav_toggle)
+        fav_show()
         try:
             _st = ttk.Style(win)
             _st.configure("TL.TButton", font=(UI_FONT, 11), padding=(14, 10))
