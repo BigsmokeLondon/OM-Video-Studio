@@ -1377,6 +1377,20 @@ def tl_parse(text):
         raise ValueError("The timeline project could not be read.")
 
 
+def tl_canvas_tag(p):
+    """Short name of the picture size for the output file name, e.g. Tiktok, Old_TV, Youtube_4K (empty for 'Match the first clip')."""
+    c = str(p.get("canvas") or "")
+    if not re.search(r"\d{3,5}x\d{3,5}", c):
+        return ""
+    for key, tag in (("TikTok", "Tiktok"), ("YouTube 4K", "Youtube_4K"), ("YouTube 1440p", "Youtube_1440p"), ("YouTube", "Youtube"), ("Instagram feed", "Instagram_feed"),
+                     ("Instagram / Facebook Stories", "Stories"), ("Instagram", "Square"), ("X (Twitter)", "X"), ("Pinterest", "Pinterest"), ("Cinema", "Cinema"),
+                     ("Old TV", "Old_TV"), ("Small", "Small")):
+        if c.startswith(key):
+            return tag
+    m = re.search(r"(\d{3,5}x\d{3,5})", c)
+    return m.group(1)
+
+
 def tl_canvas(p, first_info=None):
     c = str(p.get("canvas") or TL_CANVAS[0])
     m = re.search(r"(\d{3,5})x(\d{3,5})", c)
@@ -1845,7 +1859,7 @@ def b_timeline(o, c):
     first = next((infos[cl["src"]] for t in p["tracks"] if t["kind"] == "v" for cl in t["clips"]), None)
     args, fg, total, has_a = tl_graph(p, infos, tl_canvas(p, first))
     maps = ["-map", "[v]"] + (["-map", "[a]"] if has_a else [])
-    return [job(args + ["-filter_complex", fg] + maps + ["-t", f"{total:.3f}"] + vcodec() + (AAC if has_a else []), c.out("_timeline", ".mp4"), total)]
+    return [job(args + ["-filter_complex", fg] + maps + ["-t", f"{total:.3f}"] + vcodec() + (AAC if has_a else []), c.out("_timeline" + ("_" + tl_canvas_tag(p) if tl_canvas_tag(p) else ""), ".mp4"), total)]
 
 
 # Slideshow: images -> video, optional Ken Burns zoompan, optional music, crossfades between photos. Uses folder_one logic (several images = one video).
