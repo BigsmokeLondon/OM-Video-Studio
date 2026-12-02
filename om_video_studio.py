@@ -1560,6 +1560,13 @@ def tl_graph(p, infos, canvas):
                 continue
             a_ = min(100, max(0, float(c.get("amt", ent[1])))) / 100.0
             b_ = min(100, max(0, float(c.get("amt2", ent[2])))) / 100.0
+            if c.get("fx") == "text":  # text is drawn straight onto the picture (no copy needed); the style sets box, outline and fade
+                g = ent[3](a_, b_, W, H, str(c.get("colour") or "White"), zx=min(max(float(c.get("zx", 50)), 0), 100) / 100.0,
+                           zy=min(max(float(c.get("zy", 50)), 0), 100) / 100.0, dur=float(c["dur"]), text=str(c.get("text") or " "), pos=float(c["pos"]))
+                fc.append(g.replace("{i}", f"[{cur}]").replace("{o}", f"[fxc{fxn}]"))
+                cur = f"fxc{fxn}"
+                fxn += 1
+                continue
             kw = {"p": "min(max((t-%.3f)/%.3f,0),1)" % (c["pos"], c["dur"]), "zx": min(max(float(c.get("zx", 50)), 0), 100) / 100.0,
                   "zy": min(max(float(c.get("zy", 50)), 0), 100) / 100.0} if c.get("fx") in ("motion", "trans") else {}
             g = ent[3](a_, b_, W, H, str(c.get("colour") or "Red"), **kw).replace("{i}", f"[fxi{fxn}]").replace("{o}", f"[fxo{fxn}]")
@@ -1699,6 +1706,9 @@ def tl_add_fx(p, tool, name, pos, dur=None, track=None):
         tr = tl_add_track(p, "f")
     c = {"id": tl_id(p), "g": 0, "src": "", "media": "f", "in": 0.0, "dur": float(dur), "sd": 0.0, "pos": pos, "vol": 100, "vm": False,
          "fi": 0.0, "fo": 0.0, "x": 0.0, "y": 0.0, "sc": 100, "fx": tool, "fxn": name, "amt": ent[1], "amt2": ent[2], "colour": "Red", "zx": 50.0, "zy": 50.0}
+    if tool == "text":
+        st = TEXT_STYLES[name]
+        c.update(text="Your text", zx=float(st[0]), zy=float(st[1]), colour="White")
     tr["clips"].append(c)
     return c
 
@@ -1985,6 +1995,13 @@ def fontfile():
     return None
 
 
+def fontfile_bold():
+    for p in (r"C:\Windows\Fonts\arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"):
+        if os.path.exists(p):
+            return esc_path(p)
+    return fontfile()
+
+
 # Burn captions into the picture with the subtitles filter.
 @op("Text & Subtitles", "burnsubs", "Burn in captions (SRT / ASS)",
     [O("sub", "Subtitle file (.srt / .ass)", "file", ftype="sub"), O("size", "Font size", "int", 24),
@@ -2265,6 +2282,47 @@ FX["trans"] = [
     ("Dip to white", 50, 50, _tdip(True)),
     ("Flash", 50, 50, _tflash),
 ]
+TEXT_COLOURS = {"White": "white", "Black": "black", "Yellow": "0xF8E020", "Red": "0xE03030", "Orange": "0xF08A20", "Green": "0x30C060",
+                "Cyan": "0x20D0E0", "Blue": "0x3070F0", "Pink": "0xF070B0"}
+
+
+def _textfx(size, box, bold=True, outline=2):
+    """A text style for the Timeline's Text tab. Size (Strength) is a share of the picture height; Extra = fade in/out time; the Across/Down sliders place the middle of the text."""
+    def f(a, b, w, h, tg, p="0.5", zx=0.5, zy=0.5, dur=None, text="Your text", pos=None):
+        fs = max(10, int(h * (size * (0.4 + 1.2 * a))))
+        est = len(text or " ") * fs * 0.58 + (fs * 0.66 if box else 0)  # long lines shrink to fit the picture width
+        if est > 0.92 * w:
+            fs = max(10, int(fs * 0.92 * w / est))
+        ff = fontfile_bold() if bold else fontfile()
+        parts = []
+        if ff:
+            parts.append("fontfile=" + ff)
+        parts += ["text='%s'" % (text or " ").replace("\\", "/").replace("'", "\u2019").replace(":", "\\:").replace("%", "\\\\%"), "fontsize=%d" % fs, "fontcolor=%s" % TEXT_COLOURS.get(tg, "white"),
+                  "x='max(0,min(w-text_w,w*%.4f-text_w/2))'" % zx, "y='max(0,min(h-text_h,h*%.4f-text_h/2))'" % zy]
+        if box:
+            parts += ["box=1", "boxcolor=black@0.6", "boxborderw=%d" % max(6, fs // 3)]
+        else:
+            parts += ["borderw=%d" % max(1, round(fs * 0.06 * outline / 2)), "bordercolor=black@0.85", "shadowx=2", "shadowy=2", "shadowcolor=black@0.5"]
+        if pos is not None and dur:
+            fr = 1.5 * b  # fade length in seconds (the Extra slider)
+            if fr > 0.04:
+                fr = min(fr, dur / 2)
+                parts.append("alpha='min(1,min((t-%.3f)/%.3f,(%.3f-t)/%.3f))'" % (pos, fr, pos + dur, fr))
+            parts.append("enable='between(t,%.3f,%.3f)'" % (pos, pos + dur))
+        return "{i}drawtext=" + ":".join(parts) + "{o}"
+    return f
+
+
+# name -> (default position across %, down %, default strength, default fade 0..100)
+TEXT_STYLES = {
+    "Title (big, centred)": (50, 45, 60, 25, _textfx(0.085, False)),
+    "Lower third (name bar)": (30, 84, 35, 25, _textfx(0.05, True, True)),
+    "Caption (bottom, boxed)": (50, 90, 35, 0, _textfx(0.05, True, False)),
+    "Big shout (huge, outlined)": (50, 50, 90, 0, _textfx(0.11, False, True, 3)),
+    "Top banner": (50, 9, 40, 25, _textfx(0.05, True, True)),
+    "Plain text (small, outlined)": (50, 50, 30, 0, _textfx(0.05, False, False)),
+}
+FX["text"] = [(n, v[2], v[3], v[4]) for n, v in TEXT_STYLES.items()]
 FX_TOOLS = {"looks": ("Looks (VHS, old film, glitch, grain...)", "Effects & Colour"), "grade": ("Colour grading", "Effects & Colour"),
             "stylise": ("Stylise (cartoon, sketch, glow...)", "Effects & Colour"), "fixups": ("Fix-ups (banding, flicker, lens, haze...)", "Effects & Colour")}
 
@@ -2347,7 +2405,7 @@ def logo_times(area, start, end, dur):
     return out
 
 
-def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red", prog=0.7, zx=50, zy=50):
+def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red", prog=0.7, zx=50, zy=50, text=None):
     """Run ONE picture (raw BGR bytes, w x h) through a colour/effect tool with ffmpeg. -> raw BGR bytes of the same size (w and h are made even), or None."""
     ent = next((e for e in FX.get(tool, []) if e[0] == name and e[3] is not None), None)
     if ent is None:
@@ -2360,7 +2418,13 @@ def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red", pro
         raw = np.frombuffer(raw, np.uint8).reshape(h, w, 3)[:h2, :w2].tobytes()
     a = min(100, max(0, float(ent[1] if amt is None else amt))) / 100.0
     b = min(100, max(0, float(ent[2] if amt2 is None else amt2))) / 100.0
-    g = (ent[3](a, b, w2, h2, str(colour or "Red"), p="%.3f" % min(max(prog, 0.0), 1.0), zx=zx / 100.0, zy=zy / 100.0) if tool in ("motion", "trans") else ent[3](a, b, w2, h2, str(colour or "Red"))).replace("{i}", "[0:v]").replace("{o}", "[fxout]")
+    if tool == "text":
+        g = ent[3](a, b, w2, h2, str(colour or "White"), zx=zx / 100.0, zy=zy / 100.0, text=text if text else "Your text")
+    elif tool in ("motion", "trans"):
+        g = ent[3](a, b, w2, h2, str(colour or "Red"), p="%.3f" % min(max(prog, 0.0), 1.0), zx=zx / 100.0, zy=zy / 100.0)
+    else:
+        g = ent[3](a, b, w2, h2, str(colour or "Red"))
+    g = g.replace("{i}", "[0:v]").replace("{o}", "[fxout]")
     try:
         r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w2}x{h2}", "-framerate", "30",
                             "-i", "-", "-filter_complex", g, "-map", "[fxout]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
@@ -4833,7 +4897,7 @@ TOOL_DOCS = {
     "watermark": "Put your logo on a video. Choose the logo picture (PNG with transparency works best), where it goes, how wide it is as a percentage of the video, its opacity and the margin.",
     "pip": "Show a small video in the corner of a bigger one (picture-in-picture). Choose the small video, its corner, its size as a percentage of the main video and the margin.",
     "grid": "Put several videos on screen at once: side by side, stacked, or in a 2-column grid. Add the clips in the dialog; the sound comes from the first video.",
-    "timeline": "Timeline AV Studio is a multi-track editor: add video, photos and audio to tracks, drag clips to move them, drag their ends to trim, press S to split at the red line. Each clip has its own volume, fades, position and size, so you can layer a small picture over a big one. Preview follows the red line; Export mixes everything into one video. The Effects tab on the left holds every colour and effect tool as cards: double-click one or drag it onto an Effects track, then drag its ends to stretch it over the part of the video you want. Drop .cube colour looks into the Effects folder (Open folder button) to add your own.",
+    "timeline": "Timeline AV Studio is a multi-track editor: add video, photos and audio to tracks, drag clips to move them, drag their ends to trim, press S to split at the red line. Each clip has its own volume, fades, position and size, so you can layer a small picture over a big one. Preview follows the red line; Export mixes everything into one video. The Effects tab on the left holds transitions, text styles and every colour and effect tool as cards: double-click one or drag it onto an Effects track, then drag its ends to stretch it over the part of the video you want. Drop .cube colour looks into the Effects folder (Open folder button) to add your own.",
     "crossfade": "Join clips with a transition between them. Choose the transition length and a style such as fade, dissolve, fade to black, wipe, slide or circle open. Each clip must be longer than the transition.",
     "slideshow": "Turn photos into a video with an optional slow zoom (Ken Burns) effect. Add photos or a folder, choose seconds per photo, effect, video size, crossfade length and optional music.",
     # ---- Text & Subtitles
@@ -6597,7 +6661,7 @@ def gui():
                 for tr in reversed([t_ for t_ in P["p"]["tracks"] if t_["kind"] == "f" and not t_.get("hide")]):
                     for c in tr["clips"]:
                         if c["pos"] <= t < c["pos"] + c["dur"]:
-                            res = fx_apply_frame(out.tobytes(), pw, ph, c["fx"], c["fxn"], c.get("amt"), c.get("amt2"), c.get("colour"), prog=(t - c["pos"]) / max(c["dur"], 0.1), zx=float(c.get("zx", 50)), zy=float(c.get("zy", 50)))
+                            res = fx_apply_frame(out.tobytes(), pw, ph, c["fx"], c["fxn"], c.get("amt"), c.get("amt2"), c.get("colour"), prog=(t - c["pos"]) / max(c["dur"], 0.1), zx=float(c.get("zx", 50)), zy=float(c.get("zy", 50)), text=c.get("text"))
                             if res is not None:
                                 w2, h2 = pw // 2 * 2, ph // 2 * 2
                                 out[:h2, :w2] = np.frombuffer(res, np.uint8).reshape(h2, w2, 3)
@@ -6627,7 +6691,7 @@ def gui():
 
         def pic_click(e):
             c = sel_clip()
-            if c is None or c["media"] != "f" or c.get("fx") != "motion" or P["pv"] is None:
+            if c is None or c["media"] != "f" or c.get("fx") not in ("motion", "text") or P["pv"] is None:
                 return
             iw_, ih_ = P["pv"].width(), P["pv"].height()
             x_ = (e.x - (pic.winfo_width() - iw_) / 2) / float(max(iw_, 1))
@@ -6742,7 +6806,7 @@ def gui():
                                     amp = min(1.0, float(pk[i0]) * float(c.get("vol", 100)) / 100.0) * (h / 2 - 10)
                                     cv.create_line(xx, mid_y - amp, xx, mid_y + amp, fill="#e5d4ff", tags=f"c{c['id']}")
                                 xx += 2
-                    label = ("\u2728 " + next((sh for n_, sh in fx_cards(c["fx"]) if n_ == c["fxn"]), c["fxn"])) if c["media"] == "f" else Path(c["src"]).name
+                    label = (("\U0001F524 " + str(c.get("text") or "")) if c.get("fx") == "text" else ("\u2728 " + next((sh for n_, sh in fx_cards(c["fx"]) if n_ == c["fxn"]), c["fxn"]))) if c["media"] == "f" else Path(c["src"]).name
                     if c["media"] == "f":  # a slim strip: the name sits in the middle, large and clear
                         cv.create_text(xa + 8, ytop + h // 2, anchor="w", text=label, fill=C_TXT, font=f_bold, width=max(20, xb - xa - 16), tags=f"c{c['id']}")
                     else:
@@ -7104,7 +7168,7 @@ def gui():
         flat_btn(imp_row, "Remove", lambda: remove_from_pool(P["msel"]), bgkey="bg").pack(side="left", padx=(8, 0))
 
         # ---- the Effects tab (like CapCut): cards for every colour and effect tool; double-click or drag one onto an Effects track
-        FCATS = (("trans", "Transitions"), ("motion", "Zoom"), ("looks", "Looks"), ("grade", "Colour"), ("stylise", "Stylise"), ("fixups", "Fix-ups"), ("plugins", "My looks"))
+        FCATS = (("trans", "Transitions"), ("text", "Text"), ("motion", "Zoom"), ("looks", "Looks"), ("grade", "Colour"), ("stylise", "Stylise"), ("fixups", "Fix-ups"), ("plugins", "My looks"))
         fx_scan_plugins()
         FW, FH, FCW, FCH = 128, 72, 134, 104
         P.update(fcat="motion", fth={}, fsel=None, fdrag=None, fbusy=False, fsample=None, fkey=None, tab="m", fxafter=None)
@@ -7209,7 +7273,7 @@ def gui():
                 w_.destroy()
             for i, (cid, lab) in enumerate(FCATS):
                 flat_btn(fcat_row, lab, lambda c_=cid: set_cat(c_), "gold" if cid == cat else "ghost", font=f_small, bgkey="bg").grid(row=i // 2, column=i % 2, padx=(0, 6), pady=(0, 4), sticky="w")
-            flat_btn(fcat_row, "Open folder", open_plugin_folder, "ghost", font=f_small, bgkey="bg").grid(row=2, column=1, padx=(0, 6), pady=(0, 4), sticky="w")
+            flat_btn(fcat_row, "Open folder", open_plugin_folder, "ghost", font=f_small, bgkey="bg").grid(row=(len(FCATS) + 1) // 2, column=0, padx=(0, 6), pady=(0, 4), sticky="w")
             fcv.yview_moveto(0)
             fdraw()
             fx_thumbs()
@@ -7731,6 +7795,27 @@ def gui():
             fxs[key][1].bind("<ButtonRelease-1>", lambda e: changed())
         zoom_hint = ttk.Label(fxbox, text="Click the picture to choose where it zooms to (the green ring).", style="Muted.TLabel", wraplength=225)
         zoom_hint.grid(row=4, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        txt_var = tk.StringVar()
+        txt_lab = ttk.Label(fxbox, text="Text")
+        txt_ent = ttk.Entry(fxbox, textvariable=txt_var, width=22)
+        txt_lab.grid(row=7, column=0, sticky="w", pady=(6, 2))
+        txt_ent.grid(row=7, column=1, columnspan=2, sticky="ew", padx=4, pady=(6, 2))
+
+        def txt_changed(*_):
+            c = sel_clip()
+            if P["busy"] or c is None or c.get("fx") != "text":
+                return
+            if not P.get("txt_snap"):
+                snapshot()
+                P["txt_snap"] = True
+            c["text"] = txt_var.get()
+            P["pvkey"] = None
+            if P["fxafter"]:
+                win.after_cancel(P["fxafter"])
+            P["fxafter"] = win.after(350, show_preview)
+        txt_var.trace_add("write", txt_changed)
+        txt_ent.bind("<FocusOut>", lambda e: (P.update(txt_snap=False), changed()))
+        txt_ent.bind("<Return>", lambda e: (P.update(txt_snap=False), changed()))
         fx_col_lab = ttk.Label(fxbox, text="Colour")
         fx_col = ttk.Combobox(fxbox, textvariable=colour_var, values=list(FX_COLOURS), state="readonly", width=9)
         fx_col_lab.grid(row=3, column=0, sticky="w", pady=2)
@@ -7841,16 +7926,26 @@ def gui():
                 if c["media"] == "f":
                     pname.configure(text=("Transition: " if c.get("fx") == "trans" else "Effect: ") + c["fxn"])
                     (fxbox.grid_remove if c.get("fx") == "trans" else fxbox.grid)()
-                    uses2 = "2nd" in c["fxn"]
+                    istx = c.get("fx") == "text"
+                    uses2 = "2nd" in c["fxn"] or istx
+                    for key, lab_ in (("amt", "Size" if istx else "Strength"), ("amt2", "Fade in / out" if istx else "Extra"),
+                                      ("zx", "Across" if istx else "Zoom to: across"), ("zy", "Down" if istx else "Zoom to: down")):
+                        fxs[key][0].configure(text=lab_)
+                    for w_ in (txt_lab, txt_ent):
+                        (w_.grid if istx else w_.grid_remove)()
+                    if istx:
+                        txt_var.set(c.get("text", ""))
+                    fx_col["values"] = list(TEXT_COLOURS) if istx else list(FX_COLOURS)
                     for key, val in (("amt", c.get("amt", 50)), ("amt2", c.get("amt2", 50)), ("zx", c.get("zx", 50)), ("zy", c.get("zy", 50))):
                         fxs[key][1].set(float(val))
                         fxl[key].configure(text="%d" % round(float(val)))
                     for w_ in fxs["amt2"] + (fxl["amt2"],):
                         (w_.grid if uses2 else w_.grid_remove)()
                     for w_ in fxs["zx"] + fxs["zy"] + (fxl["zx"], fxl["zy"], zoom_hint):
-                        (w_.grid if c.get("fx") == "motion" else w_.grid_remove)()
-                    uses_c = c["fxn"].startswith("Keep one colour")
-                    colour_var.set(c.get("colour") or "Red")
+                        (w_.grid if c.get("fx") in ("motion", "text") else w_.grid_remove)()
+                    zoom_hint.configure(text=("Click the picture to place the text." if istx else "Click the picture to choose where it zooms to (the green ring)."))
+                    uses_c = c["fxn"].startswith("Keep one colour") or istx
+                    colour_var.set(c.get("colour") or ("White" if istx else "Red"))
                     for w_ in (fx_col_lab, fx_col):
                         (w_.grid if uses_c else w_.grid_remove)()
                     for k, (a_, b_) in pf.items():
@@ -12151,6 +12246,8 @@ def selftest():
             tl_add(tp, str(clip), probe(str(clip)), pos=e0, track=v0)  # a second clip straight after the first, to put transitions on the cut
             tl_add_fx(tp, "trans", "Crossfade (the next clip fades in)", e0, 0.8)
             tl_add_fx(tp, "trans", "Dip to black", e0 + 0.5, 0.6)
+            tx_ = tl_add_fx(tp, "text", "Lower third (name bar)", 0.4, 1.5)
+            tx_["text"] = "Selftest: 50% off, it's here"
             raw["project"] = json.dumps(tp)
         if spec["id"] == "blur":  # the default (whole picture, box) is the plain ffmpeg path; test the shapes path with times too
             raw["kind"], raw["shapes"] = "Frosted glass", "R 10 10 40 40 @ 0.5-1.5; E 50 40 30 40; P 5,60 40,60 20,95 @ 1-"
