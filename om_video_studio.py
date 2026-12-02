@@ -1450,6 +1450,23 @@ def tl_graph(p, infos, canvas):
 
     def tvol(t):
         return max(0.0, float(t.get("vol", 100))) / 100.0
+    enter, hold = {}, {}  # transitions that change how a clip comes in; the clip before it is held on its last picture until the transition ends
+    for t in p["tracks"][::-1]:
+        if t["kind"] != "f" or t.get("hide"):
+            continue
+        for tc in sorted(t["clips"], key=lambda c: c["pos"]):
+            if tc.get("fx") != "trans" or tc.get("fxn") not in TRANS_B:
+                continue
+            cand = [c for c in vclips if tc["pos"] - 0.05 <= c["pos"] <= tc["pos"] + tc["dur"] * 0.5]
+            if not cand:
+                continue
+            b_ = min(cand, key=lambda c: abs(c["pos"] - tc["pos"]))
+            if b_["id"] in enter:
+                continue
+            enter[b_["id"]] = tc
+            a_ = next((c for c in vclips if c is not b_ and trk[c["id"]] is trk[b_["id"]] and abs(c["pos"] + c["dur"] - b_["pos"]) < 0.05), None)
+            if a_ is not None and a_["id"] not in hold:
+                hold[a_["id"]] = min(tc["dur"], b_["dur"])
     srcs = []
     for c in vclips + aclips:
         if c["src"] not in srcs:
@@ -1492,9 +1509,22 @@ def tl_graph(p, infos, canvas):
         ch = [f"trim=start={c['in']:.3f}:duration={c['dur']:.3f}", "setpts=PTS-STARTPTS", f"fps={fps}",
               f"scale={2 * round(W * sc / 2)}:{2 * round(H * sc / 2)}:force_original_aspect_ratio=decrease", "setsar=1"]
         fi, fo = float(c.get("fi", 0) or 0), float(c.get("fo", 0) or 0)
+        hd = hold.get(c["id"], 0.0)
+        tc = enter.get(c["id"])
+        kind = TRANS_B.get(tc["fxn"]) if tc else None
+        td = min(tc["dur"], c["dur"]) if tc else 0.0
+        if hd > 0:
+            ch.append(f"tpad=stop_mode=clone:stop_duration={hd:.3f}")
+            fo = 0.0
+        if kind == "zoom":
+            q_ = f"min(t/{max(td, 0.05):.3f},1)"
+            zz = f"(0.55+0.45*(1-pow(1-{q_},3)))"
+            ch.append(f"scale=w='2*trunc(iw*{zz}/2)':h='2*trunc(ih*{zz}/2)':eval=frame")
         op = min(max(float(trk[c["id"]].get("op", 100)), 0.0), 100.0) / 100.0
-        if fi > 0 or fo > 0 or op < 0.999:
+        if fi > 0 or fo > 0 or op < 0.999 or kind in ("fade", "zoom"):
             ch.append("format=yuva420p")
+            if kind in ("fade", "zoom"):
+                ch.append(f"fade=t=in:st=0:d={td if kind == 'fade' else min(td, 0.4):.3f}:alpha=1")
             if fi > 0:
                 ch.append(f"fade=t=in:st=0:d={min(fi, c['dur']):.3f}:alpha=1")
             if fo > 0:
@@ -1506,7 +1536,17 @@ def tl_graph(p, infos, canvas):
         nxt = f"b{n + 1}"
         x = f"(W-w)/2+W*{float(c.get('x', 0)) / 100:.4f}"
         y = f"(H-h)/2+H*{float(c.get('y', 0)) / 100:.4f}"
-        fc.append(f"[{prev}][cv{n}]overlay=x='{x}':y='{y}':enable='between(t,{c['pos']:.3f},{c['pos'] + c['dur']:.3f})':eof_action=pass:format=auto[{nxt}]")
+        if kind in ("left", "right", "top", "bottom"):
+            e_ = f"(1-pow(1-min(max((t-{c['pos']:.3f})/{max(td, 0.05):.3f},0),1),3))"
+            if kind == "left":
+                x += f"-W*(1-{e_})"
+            elif kind == "right":
+                x += f"+W*(1-{e_})"
+            elif kind == "top":
+                y += f"-H*(1-{e_})"
+            else:
+                y += f"+H*(1-{e_})"
+        fc.append(f"[{prev}][cv{n}]overlay=x='{x}':y='{y}':enable='between(t,{c['pos']:.3f},{c['pos'] + c['dur'] + hd:.3f})':eof_action=pass:format=auto[{nxt}]")
         prev = nxt
     fc.append(f"[{prev}]format=yuv420p[vb]")
     cur = "vb"
@@ -1516,12 +1556,12 @@ def tl_graph(p, infos, canvas):
             continue
         for c in sorted(t["clips"], key=lambda c: c["pos"]):
             ent = next((e for e in FX.get(c.get("fx"), []) if e[0] == c.get("fxn") and e[3] is not None), None)
-            if ent is None:
+            if ent is None or (c.get("fx") == "trans" and c.get("fxn") in TRANS_B):
                 continue
             a_ = min(100, max(0, float(c.get("amt", ent[1])))) / 100.0
             b_ = min(100, max(0, float(c.get("amt2", ent[2])))) / 100.0
             kw = {"p": "min(max((t-%.3f)/%.3f,0),1)" % (c["pos"], c["dur"]), "zx": min(max(float(c.get("zx", 50)), 0), 100) / 100.0,
-                  "zy": min(max(float(c.get("zy", 50)), 0), 100) / 100.0} if c.get("fx") == "motion" else {}
+                  "zy": min(max(float(c.get("zy", 50)), 0), 100) / 100.0} if c.get("fx") in ("motion", "trans") else {}
             g = ent[3](a_, b_, W, H, str(c.get("colour") or "Red"), **kw).replace("{i}", f"[fxi{fxn}]").replace("{o}", f"[fxo{fxn}]")
             g = re.sub(r"\[([A-Za-z]\w*)\](?!_)", lambda m_: m_.group(0) if m_.group(1).startswith(("fxi", "fxo")) else f"[{m_.group(1)}_x{fxn}]", g)
             fc.append(f"[{cur}]split=2[fxb{fxn}][fxi{fxn}]")
@@ -1631,12 +1671,25 @@ def tl_add_track(p, kind, at=None, pair=True):
     return t
 
 
-def tl_add_fx(p, tool, name, pos, dur=3.0, track=None):
+def tl_add_fx(p, tool, name, pos, dur=None, track=None):
     """Put an effect clip (colour grade, look, stylise, fix-up) on an effects track at pos. Returns the clip, or None if the effect is unknown."""
     ent = next((e for e in FX.get(tool, []) if e[0] == name and e[3] is not None), None)
     if ent is None:
         return None
+    if dur is None:
+        dur = 1.0 if tool == "trans" else 3.0
     pos = max(0.0, pos)
+    if tool == "trans":  # a transition clicks onto the nearest cut: an entrance starts at the next clip, a dip or flash is centred on the cut
+        starts = sorted({c["pos"] for t in p["tracks"] if t["kind"] == "v" and not t.get("hide") for c in t["clips"]})
+        ends = sorted({c["pos"] + c["dur"] for t in p["tracks"] if t["kind"] == "v" and not t.get("hide") for c in t["clips"]})
+        if name in TRANS_B:
+            near = [s_ for s_ in starts if abs(s_ - pos) <= 0.7]
+            if near:
+                pos = min(near, key=lambda s_: abs(s_ - pos))
+        else:
+            cuts = [x for x in starts + ends if x > 0.05 and abs(x - (pos + dur / 2)) <= 0.7]
+            if cuts:
+                pos = max(0.0, min(cuts, key=lambda x: abs(x - (pos + dur / 2))) - dur / 2)
     cands = [t for t in p["tracks"] if t["kind"] == "f"]
     if track is not None and track in cands:
         cands.remove(track)
@@ -2174,6 +2227,44 @@ FX = {
     ],
 }
 FX["motion"] = [("Slow zoom in (stretch the clip = slower)", 50, 50, _zoomfx(True)), ("Slow zoom out (stretch the clip = slower)", 50, 50, _zoomfx(False))]
+
+
+def _tdip(white):
+    """Dip to black / white around a cut: the picture goes dark (or bright) in the middle of the transition and comes back. p = progress 0..1."""
+    def f(a, b, w, h, tg, p="0.5", zx=0.5, zy=0.5):
+        k = "min(1,2*(1-abs(2*(%s)-1)))" % p
+        if white:
+            return "{i}eq=brightness='%s':saturation='1-%s':eval=frame{o}" % (k, k)
+        return "{i}eq=brightness='-%s':saturation='1-%s':eval=frame{o}" % (k, k)
+    return f
+
+
+def _tflash(a, b, w, h, tg, p="0.5", zx=0.5, zy=0.5):
+    k = "min(1,3*(1-abs(2*(%s)-1)))" % p
+    return "{i}eq=brightness='%s':contrast='1+%s*0.6':saturation='1-%s*0.7':eval=frame{o}" % (k, k, k)
+
+
+def _tpic(graph):
+    """A picture of what an entrance transition looks like, for its card only (the real work is done in tl_graph)."""
+    def f(a, b, w, h, tg, p="0.5", zx=0.5, zy=0.5):
+        return graph
+    return f
+
+
+# Transitions: the first group changes how the NEXT clip comes in (tl_graph); the last three are pure effects on the picture at the cut.
+TRANS_B = {"Crossfade (the next clip fades in)": "fade", "Slide from left": "left", "Slide from right": "right",
+           "Slide from top": "top", "Slide from bottom": "bottom", "Zoom in (the next clip pops in)": "zoom"}
+FX["trans"] = [
+    ("Crossfade (the next clip fades in)", 50, 50, _tpic("{i}split[ta][tb];[tb]hflip[tc];[ta][tc]blend=all_expr='A*0.5+B*0.5'{o}")),
+    ("Slide from left", 50, 50, _tpic("{i}drawbox=x=0:y=0:w=iw*0.45:h=ih:color=black@0.6:t=fill{o}")),
+    ("Slide from right", 50, 50, _tpic("{i}drawbox=x=iw*0.55:y=0:w=iw*0.45:h=ih:color=black@0.6:t=fill{o}")),
+    ("Slide from top", 50, 50, _tpic("{i}drawbox=x=0:y=0:w=iw:h=ih*0.45:color=black@0.6:t=fill{o}")),
+    ("Slide from bottom", 50, 50, _tpic("{i}drawbox=x=0:y=ih*0.55:w=iw:h=ih*0.45:color=black@0.6:t=fill{o}")),
+    ("Zoom in (the next clip pops in)", 50, 50, _tpic("{i}scale=iw*0.6:ih*0.6,pad=iw/0.6:ih/0.6:(ow-iw)/2:(oh-ih)/2:black{o}")),
+    ("Dip to black", 50, 50, _tdip(False)),
+    ("Dip to white", 50, 50, _tdip(True)),
+    ("Flash", 50, 50, _tflash),
+]
 FX_TOOLS = {"looks": ("Looks (VHS, old film, glitch, grain...)", "Effects & Colour"), "grade": ("Colour grading", "Effects & Colour"),
             "stylise": ("Stylise (cartoon, sketch, glow...)", "Effects & Colour"), "fixups": ("Fix-ups (banding, flicker, lens, haze...)", "Effects & Colour")}
 
@@ -2269,7 +2360,7 @@ def fx_apply_frame(raw, w, h, tool, name, amt=None, amt2=None, colour="Red", pro
         raw = np.frombuffer(raw, np.uint8).reshape(h, w, 3)[:h2, :w2].tobytes()
     a = min(100, max(0, float(ent[1] if amt is None else amt))) / 100.0
     b = min(100, max(0, float(ent[2] if amt2 is None else amt2))) / 100.0
-    g = (ent[3](a, b, w2, h2, str(colour or "Red"), p="%.3f" % min(max(prog, 0.0), 1.0), zx=zx / 100.0, zy=zy / 100.0) if tool == "motion" else ent[3](a, b, w2, h2, str(colour or "Red"))).replace("{i}", "[0:v]").replace("{o}", "[fxout]")
+    g = (ent[3](a, b, w2, h2, str(colour or "Red"), p="%.3f" % min(max(prog, 0.0), 1.0), zx=zx / 100.0, zy=zy / 100.0) if tool in ("motion", "trans") else ent[3](a, b, w2, h2, str(colour or "Red"))).replace("{i}", "[0:v]").replace("{o}", "[fxout]")
     try:
         r = subprocess.run([FFMPEG, "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w2}x{h2}", "-framerate", "30",
                             "-i", "-", "-filter_complex", g, "-map", "[fxout]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
@@ -7013,7 +7104,7 @@ def gui():
         flat_btn(imp_row, "Remove", lambda: remove_from_pool(P["msel"]), bgkey="bg").pack(side="left", padx=(8, 0))
 
         # ---- the Effects tab (like CapCut): cards for every colour and effect tool; double-click or drag one onto an Effects track
-        FCATS = (("motion", "Zoom"), ("looks", "Looks"), ("grade", "Colour"), ("stylise", "Stylise"), ("fixups", "Fix-ups"), ("plugins", "My looks"))
+        FCATS = (("trans", "Transitions"), ("motion", "Zoom"), ("looks", "Looks"), ("grade", "Colour"), ("stylise", "Stylise"), ("fixups", "Fix-ups"), ("plugins", "My looks"))
         fx_scan_plugins()
         FW, FH, FCW, FCH = 128, 72, 134, 104
         P.update(fcat="motion", fth={}, fsel=None, fdrag=None, fbusy=False, fsample=None, fkey=None, tab="m", fxafter=None)
@@ -7748,8 +7839,8 @@ def gui():
                     unl_btn.state(["disabled"])
                     return
                 if c["media"] == "f":
-                    pname.configure(text="Effect: " + c["fxn"])
-                    fxbox.grid()
+                    pname.configure(text=("Transition: " if c.get("fx") == "trans" else "Effect: ") + c["fxn"])
+                    (fxbox.grid_remove if c.get("fx") == "trans" else fxbox.grid)()
                     uses2 = "2nd" in c["fxn"]
                     for key, val in (("amt", c.get("amt", 50)), ("amt2", c.get("amt2", 50)), ("zx", c.get("zx", 50)), ("zy", c.get("zy", 50))):
                         fxs[key][1].set(float(val))
@@ -12055,6 +12146,11 @@ def selftest():
             tl_add_fx(tp, "grade", FX["grade"][0][0], 0.5, 1.5)  # a colour effect on an Effects track
             tl_add_fx(tp, "motion", FX["motion"][0][0], 0.2, 2.0)  # slow zoom in, stretched to the clip length
             tl_add_fx(tp, "looks", "Film grain", 1.0, 1.5)  # overlaps the first, so it gets its own effects track
+            v0 = tp["tracks"][-1] if tp["tracks"][-1]["kind"] == "v" else next(t_ for t_ in tp["tracks"] if t_["kind"] == "v")
+            e0 = max(c_["pos"] + c_["dur"] for c_ in v0["clips"])
+            tl_add(tp, str(clip), probe(str(clip)), pos=e0, track=v0)  # a second clip straight after the first, to put transitions on the cut
+            tl_add_fx(tp, "trans", "Crossfade (the next clip fades in)", e0, 0.8)
+            tl_add_fx(tp, "trans", "Dip to black", e0 + 0.5, 0.6)
             raw["project"] = json.dumps(tp)
         if spec["id"] == "blur":  # the default (whole picture, box) is the plain ffmpeg path; test the shapes path with times too
             raw["kind"], raw["shapes"] = "Frosted glass", "R 10 10 40 40 @ 0.5-1.5; E 50 40 30 40; P 5,60 40,60 20,95 @ 1-"
