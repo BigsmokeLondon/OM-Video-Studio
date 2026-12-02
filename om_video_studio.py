@@ -1306,7 +1306,19 @@ def b_crossfade(o, c):
 #   clip = {"id": n, "g": link group or 0, "src": path, "media": "v" | "a" | "i", "in": seconds into the source, "dur": seconds on the timeline,
 #           "pos": start on the timeline, "vol": 0-200 (percent), "vm": True = ignore this video's own sound, "fi"/"fo": fade seconds,
 #           "x"/"y": offset in percent of the canvas, "sc": size in percent (100 = fits the canvas)}
-TL_CANVAS = ["Match the first clip", "1920x1080 (landscape)", "1080x1920 (vertical)", "1080x1080 (square)", "1280x720 (landscape)", "1080x1350 (portrait)"]
+TL_CANVAS = ["Match the first clip",
+             "TikTok / Reels / Shorts / Snapchat - 1080x1920 (9:16)",
+             "YouTube / Facebook / Vimeo - 1920x1080 (16:9)",
+             "Instagram feed - 1080x1350 (4:5)",
+             "Instagram / Facebook / LinkedIn square - 1080x1080 (1:1)",
+             "X (Twitter) / LinkedIn video - 1280x720 (16:9)",
+             "Pinterest - 1000x1500 (2:3)",
+             "Instagram / Facebook Stories - 1080x1920 (9:16)",
+             "YouTube 4K - 3840x2160 (16:9)",
+             "YouTube 1440p - 2560x1440 (16:9)",
+             "Cinema widescreen - 1920x800 (2.4:1)",
+             "Old TV / 4:3 - 1440x1080 (4:3)",
+             "Small / quick - 854x480 (16:9)"]
 
 
 # ffmpeg helpers for the Timeline and previews: every child process is remembered so that none is left running when a job is
@@ -1367,7 +1379,7 @@ def tl_parse(text):
 
 def tl_canvas(p, first_info=None):
     c = str(p.get("canvas") or TL_CANVAS[0])
-    m = re.match(r"(\d+)x(\d+)", c)
+    m = re.search(r"(\d{3,5})x(\d{3,5})", c)
     if m:
         return int(m.group(1)) // 2 * 2, int(m.group(2)) // 2 * 2
     if first_info and first_info.get("w") and first_info.get("h"):
@@ -7408,7 +7420,7 @@ def gui():
         snap_v = tk.BooleanVar(value=True)
         ttk.Checkbutton(top2, text="Snap", variable=snap_v, command=lambda: P.update(snap=snap_v.get())).pack(side="left", padx=(0, 12))
         ttk.Label(top, text="Picture:", style="Muted.TLabel").pack(side="left")
-        cb_ = ttk.Combobox(top, textvariable=canvas_var, values=TL_CANVAS, state="readonly", width=22)
+        cb_ = ttk.Combobox(top, textvariable=canvas_var, values=TL_CANVAS, state="readonly", width=44)
         cb_.pack(side="left", padx=(4, 0))
         cb_.bind("<<ComboboxSelected>>", lambda e: (P.update(pvkey=None), show_preview()))
         flat_btn(top, "Export", export, "gold", bgkey="bg").pack(side="right")
