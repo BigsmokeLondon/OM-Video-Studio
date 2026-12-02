@@ -6771,6 +6771,7 @@ def gui():
             else:  # plain wheel = up and down through the tracks
                 yview("scroll", -1 if e.delta > 0 else 1, "units")
         cv.bind("<ButtonPress-1>", c_press)
+        cv.bind("<Button-3>", lambda e: clip_menu(e))
         cv.bind("<B1-Motion>", c_drag)
         cv.bind("<ButtonRelease-1>", c_release)
         cv.bind("<Motion>", c_motion)
@@ -7219,6 +7220,71 @@ def gui():
             P["sel"] = None
             changed()
 
+        def save_part(kind):
+            """Save the selected clip's audio on its own (name_Audio.m4a) or its picture without sound (name_Video.mp4)."""
+            c = sel_clip()
+            if c is None or c["media"] not in ("v", "a"):
+                status.configure(text="Click a video or audio clip first.")
+                return
+            if not have_ff:
+                messagebox.showerror(APP, "ffmpeg is not installed yet.", parent=win)
+                return
+            src = c["src"]
+            if kind == "audio" and not info(src).get("has_a"):
+                status.configure(text="That clip has no sound.")
+                return
+            if kind == "video" and c["media"] != "v":
+                status.configure(text="That is an audio clip. Click the video clip for Video only.")
+                return
+            d = out_var.get().strip()
+            if not (d and os.path.isdir(d)):
+                d = os.path.dirname(src)
+            stem = os.path.splitext(os.path.basename(src))[0]
+            ext = ".m4a" if kind == "audio" else ".mp4"
+            tag = "Audio" if kind == "audio" else "Video"
+            out, n = os.path.join(d, f"{stem}_{tag}{ext}"), 1
+            while os.path.exists(out):
+                n += 1
+                out = os.path.join(d, f"{stem}_{tag}_{n}{ext}")
+            cmd = [FFMPEG, "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", f"{c['in']:.3f}", "-t", f"{c['dur']:.3f}", "-i", src]
+            cmd += (["-vn"] + AAC) if kind == "audio" else (["-map", "0:v:0", "-an"] + vcodec() + ["-pix_fmt", "yuv420p"])
+            status.configure(text=f"Saving {tag.lower()} only...")
+            state["outdir"] = d
+
+            def work():
+                try:
+                    proc = tl_track(subprocess.Popen(cmd + [out], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NO_WINDOW))
+                    err = (proc.communicate()[1] or b"").decode("utf-8", "replace")
+                    ok = proc.returncode == 0 and os.path.exists(out)
+                except OSError as e:
+                    ok, err = False, str(e)
+                if not ok:
+                    write_log(f"timeline save {tag}: {err[-400:]}")
+                q.put(("call", lambda: status.configure(text=(f"Saved: {out}" if ok else f"Could not save the {tag.lower()}. See the log."))))
+            threading.Thread(target=work, daemon=True).start()
+
+        def clip_menu(e):
+            x, y = cv.canvasx(e.x), cv.canvasy(e.y)
+            i_, c = clip_at(x, y)
+            if c is None:
+                return
+            P["sel"] = c["id"]
+            P["tsel"] = P["p"]["tracks"][i_]["name"]
+            redraw()
+            fill_props()
+            m = tk.Menu(win, tearoff=0)
+            m.add_command(label="Split here", command=split)
+            m.add_command(label="Delete", command=delete)
+            if c["media"] in ("v", "a"):
+                m.add_separator()
+                m.add_command(label="Save audio only", command=lambda: save_part("audio"))
+                if c["media"] == "v":
+                    m.add_command(label="Save video only (no sound)", command=lambda: save_part("video"))
+            try:
+                m.tk_popup(e.x_root, e.y_root)
+            finally:
+                m.grab_release()
+
         def unlink():
             c = sel_clip()
             if c is not None and c.get("g"):
@@ -7441,6 +7507,8 @@ def gui():
         flat_btn(top2, "Cut left (Q)", lambda: cut_side("l"), bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top2, "Cut right (W)", lambda: cut_side("r"), bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top2, "Delete", delete, bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(top2, "Save audio", lambda: save_part("audio"), bgkey="bg").pack(side="left", padx=(6, 0))
+        flat_btn(top2, "Save video only", lambda: save_part("video"), bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top2, "Mark (M)", mark, bgkey="bg").pack(side="left", padx=(6, 0))
         flat_btn(top2, "Undo", undo, bgkey="bg").pack(side="left", padx=(14, 0))
         flat_btn(top2, "Redo", redo, bgkey="bg").pack(side="left", padx=(6, 12))
