@@ -8118,10 +8118,13 @@ def gui():
             P["p"]["canvas"] = canvas_var.get()
             return json.dumps(P["p"], indent=1)
 
+        def meaningful():  # the user has changed something (just opening a file does not count)
+            return len(P["undo"]) > P.get("undo_base", 0) or bool(P.get("recovered"))
+
         def autosave_now():
             P["as_after"] = None
             try:
-                if any(t_["clips"] for t_ in P["p"]["tracks"]):
+                if any(t_["clips"] for t_ in P["p"]["tracks"]) and meaningful():
                     DATA_DIR.mkdir(parents=True, exist_ok=True)
                     AUTOSAVE.write_text(project_text(), encoding="utf-8")
                 elif AUTOSAVE.exists():
@@ -8139,30 +8142,34 @@ def gui():
         P["autosave_fn"] = autosave_soon
 
         def recover_check():
+            """Offer the unsaved timeline from last time. Returns True if it was brought back."""
             try:
                 if not AUTOSAVE.exists() or any(t_["clips"] for t_ in P["p"]["tracks"]):
-                    return
+                    return False
                 when = time.strftime("%d %b %H:%M", time.localtime(AUTOSAVE.stat().st_mtime))
                 if not messagebox.askyesno(APP, f"A timeline from {when} was not saved (the app may have closed unexpectedly).\n\nBring it back?", parent=win):
                     AUTOSAVE.unlink()
-                    return
+                    return False
                 p_ = tl_parse(AUTOSAVE.read_text(encoding="utf-8"))
                 gone = sorted({Path(c["src"]).name for t_ in p_["tracks"] for c in t_["clips"] if c["media"] != "f" and not Path(c["src"]).exists()})
                 P["p"], P["sel"], P["undo"], P["redo"] = p_, None, [], []
+                P["recovered"] = True
                 canvas_var.set(p_.get("canvas") or TL_CANVAS[0])
                 changed()
                 zoom_fit()
                 if gone:
                     messagebox.showwarning(APP, "These files could not be found any more, so their clips will show nothing until you put them back:\n\n" + "\n".join(gone[:8]), parent=win)
+                return True
             except (OSError, ValueError, tk.TclError) as e:
                 write_log(f"timeline recover: {e!r}")
+            return False
 
         def on_close():
             try:
                 if P.get("as_after"):
                     win.after_cancel(P["as_after"])
                 saved = P["path"] and Path(P["path"]).exists() and Path(P["path"]).read_text(encoding="utf-8") == project_text()
-                if saved or not any(t_["clips"] for t_ in P["p"]["tracks"]):
+                if saved or not any(t_["clips"] for t_ in P["p"]["tracks"]) or not meaningful():
                     if AUTOSAVE.exists():
                         AUTOSAVE.unlink()
                 else:
@@ -8192,25 +8199,28 @@ def gui():
         win.bind("<Control-z>", undo)
         win.bind("<Control-y>", redo)
         win.bind("<Control-Z>", redo)
-        win.after(600, recover_check)
         show_tab("m")
         changed()
         win.after(200, show_preview)
-        # Start with the file(s) chosen in the main window; if none were chosen, ask for them now.
-        first = current_multi() or ([path_var.get()] if path_var.get() and os.path.isfile(path_var.get()) else [])
-        first = [f for f in first if os.path.isfile(f) and Path(f).suffix.lower() in (VIDEO_EXT | AUDIO_EXT | IMAGE_EXT)]
-        if first:
-            pool_add(first)
-            snapshot()
-            for f in first:
-                try:
-                    tl_add(P["p"], f, info(f))
-                except ValueError as e:
-                    messagebox.showwarning(APP, str(e), parent=win)
-            changed()
-            zoom_fit()
-        else:
-            win.after(300, add_files)
+        # On opening: first offer back an unsaved timeline from last time; otherwise start with the file(s) chosen in the main window (if any).
+        # Nothing is asked for: use Add clips... when you want files.
+        def startup():
+            if recover_check():
+                return
+            first = current_multi() or ([path_var.get()] if path_var.get() and os.path.isfile(path_var.get()) else [])
+            first = [f for f in first if os.path.isfile(f) and Path(f).suffix.lower() in (VIDEO_EXT | AUDIO_EXT | IMAGE_EXT)]
+            if first:
+                pool_add(first)
+                snapshot()
+                for f in first:
+                    try:
+                        tl_add(P["p"], f, info(f))
+                    except ValueError as e:
+                        messagebox.showwarning(APP, str(e), parent=win)
+                changed()
+                zoom_fit()
+            P["undo_base"] = len(P["undo"])
+        win.after(350, startup)
 
     def open_dialog(spec):
         if spec["id"] == "timeline":
