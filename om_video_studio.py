@@ -7285,7 +7285,11 @@ def gui():
                     if run1(head + seek + ["-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", "320k"], out):  # MP3 at its highest quality (320 kbps)
                         saved.append(out)
                 names = " and ".join(os.path.basename(x) for x in saved)
-                q.put(("call", lambda: status.configure(text=(f"Saved: {names}" if saved else f"Could not save the {tag.lower()}. See the log."))))
+                def done():
+                    status.configure(text=(f"Saved: {names}" if saved else f"Could not save the {tag.lower()}. See the log."))
+                    if saved:
+                        play_ping("job")
+                q.put(("call", done))
             threading.Thread(target=work, daemon=True).start()
 
         def clip_menu(e):
