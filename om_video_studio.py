@@ -7861,25 +7861,33 @@ def gui():
             fxs[key][1].bind("<ButtonRelease-1>", lambda e: changed())
         zoom_hint = ttk.Label(fxbox, text="Click the picture to choose where it zooms to (the green ring).", style="Muted.TLabel", wraplength=225)
         zoom_hint.grid(row=6, column=0, columnspan=3, sticky="w", pady=(2, 0))
-        txt_var = tk.StringVar()
         txt_lab = ttk.Label(fxbox, text="Text")
-        txt_ent = ttk.Entry(fxbox, textvariable=txt_var, width=22)
+        txt_ent = ttk.Entry(fxbox, width=22)
         txt_lab.grid(row=7, column=0, sticky="w", pady=(6, 2))
         txt_ent.grid(row=7, column=1, columnspan=2, sticky="ew", padx=4, pady=(6, 2))
 
         def txt_changed(*_):
-            c = sel_clip()
-            if P["busy"] or c is None or c.get("fx") != "text":
-                return
-            if not P.get("txt_snap"):
-                snapshot()
-                P["txt_snap"] = True
-            c["text"] = txt_var.get()
-            P["pvkey"] = None
-            if P["fxafter"]:
-                win.after_cancel(P["fxafter"])
-            P["fxafter"] = win.after(350, show_preview)
-        txt_var.trace_add("write", txt_changed)
+            # read the box after each key (no variable trace), so nothing can overwrite the words while you type
+            try:
+                c = sel_clip()
+                if P["busy"] or c is None or c.get("fx") != "text":
+                    return
+                now = txt_ent.get()
+                if now == c.get("text"):
+                    return
+                if not P.get("txt_snap"):
+                    snapshot()
+                    P["txt_snap"] = True
+                c["text"] = now
+                P["pvkey"] = None
+                if P["fxafter"]:
+                    win.after_cancel(P["fxafter"])
+                P["fxafter"] = win.after(600, show_preview)
+            except Exception as e:  # noqa: BLE001
+                write_log(f"timeline text box: {e!r}")
+        txt_ent.bind("<KeyRelease>", txt_changed, add="+")
+        txt_ent.bind("<<Paste>>", lambda e: win.after(50, txt_changed), add="+")
+        txt_ent.bind("<<Cut>>", lambda e: win.after(50, txt_changed), add="+")
         txt_ent.bind("<FocusOut>", lambda e: (P.update(txt_snap=False), changed()))
         txt_ent.bind("<Return>", lambda e: (P.update(txt_snap=False), changed()))
         fx_col_lab = ttk.Label(fxbox, text="Colour")
@@ -8000,8 +8008,11 @@ def gui():
                         fxs[key][0].configure(text=lab_)
                     for w_ in (txt_lab, txt_ent):
                         (w_.grid if istx else w_.grid_remove)()
+                    if istx and txt_ent.get() != c.get("text", "") and (win.focus_get() is not txt_ent or P.get("txt_id") != c["id"]):  # never rewrite the box while you are typing in it
+                        txt_ent.delete(0, "end")
+                        txt_ent.insert(0, c.get("text", ""))
                     if istx:
-                        txt_var.set(c.get("text", ""))
+                        P["txt_id"] = c["id"]
                     fx_col["values"] = list(TEXT_COLOURS) if istx else list(FX_COLOURS)
                     for key, val in (("amt", c.get("amt", 50)), ("amt2", c.get("amt2", 50)), ("zx", c.get("zx", 50)), ("zy", c.get("zy", 50))):
                         fxs[key][1].set(float(val))
