@@ -2,6 +2,11 @@
 
 All notable changes to O.M. Video Studio. Newest first. Downloads for every version are on the [releases page](https://github.com/BigsmokeLondon/OM-Video-Studio/releases).
 
+## 1.24.1 - 2026-12-09
+
+- **Re-wrap container** now offers `.ts` (MPEG transport stream) two ways: **ts (copy, no quality loss)** for a seconds-fast copy, and **ts (re-encode to H.264 + AAC, max compatibility)** for sources `.ts` does not take well, such as VP9 or AV1 video or Opus sound from a webm or mkv.
+- **Convert video format** also lists `ts` (H.264 + AAC).
+
 ## 1.24.0 - 2026-12-02
 
 **New tool: Timeline AV Studio** (Combine), a multi-track video, audio and effects editor. Add clips, drag to arrange, then export one video.

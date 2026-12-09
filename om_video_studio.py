@@ -67,7 +67,7 @@ from pathlib import Path
 #  *_EXT sets: decide which files the "kind" checker accepts for each operation
 #  and which extensions the file pickers show.
 APP = "O.M. Video Studio"
-VERSION = "1.24.0"
+VERSION = "1.24.1"
 GITHUB_REPO = "BigsmokeLondon/OM-Video-Studio"  # releases are checked here for updates
 # Contact form in the About window: messages are delivered by Formspree (its own form, separate from the Punjab & Kashmir Explorer).
 # Put the form's address here, e.g. "https://formspree.io/f/xxxxxxxx". While it is empty, Send explains that and Copy message still works.
@@ -732,11 +732,11 @@ def b_stab(o, c):
 # =========================================================================== FORMAT & QUALITY
 # Convert: re-encode to mp4/mov/mkv (H.264+AAC), webm (VP9+Opus), avi (mpeg4+MP3) or an animated gif (12 fps, 480 px, optimised palette).
 @op("Format & Quality", "convert", "Convert video format",
-    [O("target", "Convert to", "choice", "mp4", ["mp4", "mov", "mkv", "webm", "avi", "gif"]), O("crf", "Quality (CRF, lower = better)", "int", 20)],
+    [O("target", "Convert to", "choice", "mp4", ["mp4", "mov", "mkv", "ts", "webm", "avi", "gif"]), O("crf", "Quality (CRF, lower = better)", "int", 20)],
     tip="Re-encodes. For a lossless container swap use 'Re-wrap'.")
 def b_convert(o, c):
     t, crf = o["target"], int(o["crf"])
-    if t in ("mp4", "mov", "mkv"):
+    if t in ("mp4", "mov", "mkv", "ts"):
         a = ["-i", c.src] + vcodec(crf) + AAC
     elif t == "webm":
         a = ["-i", c.src, "-c:v", "libvpx-vp9", "-crf", str(min(63, crf + 10)), "-b:v", "0", "-c:a", "libopus", "-b:a", "128k"]
@@ -747,13 +747,18 @@ def b_convert(o, c):
     return [job(a, c.out("_conv", "." + t), c.dur)]
 
 
-# Remux: -c copy into a new container - instant, no quality change.
+# Remux: -c copy into a new container (mp4, mkv, mov or ts = MPEG transport stream) - instant, no quality change.
 @op("Format & Quality", "remux", "Re-wrap container (no quality loss)",
-    [O("target", "New container", "choice", "mp4", ["mp4", "mkv", "mov"])],
-    tip="Copies the streams untouched - takes seconds. Works when codecs fit the new container (H.264 + AAC does).")
+    [O("target", "New container", "choice", "mp4", ["mp4", "mkv", "mov", "ts (copy, no quality loss)", "ts (re-encode to H.264 + AAC, max compatibility)"])],
+    tip="Copies the streams untouched - takes seconds. Works when codecs fit the new container (H.264 + AAC does). For a .ts from VP9, AV1 or Opus sources choose the ts re-encode entry.")
 def b_remux(o, c):
     t = o["target"]
-    a = ["-i", c.src, "-map", "0:v?", "-map", "0:a?", "-c", "copy"]
+    reenc = "re-encode" in t
+    t = "ts" if t.startswith("ts") else t
+    if reenc:
+        a = ["-i", c.src, "-map", "0:v?", "-map", "0:a?"] + vcodec() + AAC
+    else:
+        a = ["-i", c.src, "-map", "0:v?", "-map", "0:a?", "-c", "copy"]
     if t in ("mp4", "mov"):
         a += ["-movflags", "+faststart"]
     return [job(a, c.out("_remux", "." + t), c.dur)]
@@ -4931,8 +4936,8 @@ TOOL_DOCS = {
     "stabilise": "Smooth out shaky hand-held footage with a two-pass stabiliser. Shakiness says how bad the shake is; Smoothing says how much to even it out. Needs an ffmpeg build that includes libvidstab (the Gyan 'full' build does).",
     "freeze": "Pause the picture on one moment and hold it for a few seconds, then carry on. Type the time to freeze at and how long to hold.",
     # ---- Format & Quality
-    "convert": "Change a video to another format: mp4, mov, mkv, webm, avi or an animated GIF. The video is re-encoded; lower Quality (CRF) numbers mean better quality and bigger files. For a lossless swap use Re-wrap instead.",
-    "remux": "Move the video and sound into a different container (mp4, mkv or mov) without re-encoding. It takes seconds and loses no quality, as long as the codecs fit the new container.",
+    "convert": "Change a video to another format: mp4, mov, mkv, ts (transport stream), webm, avi or an animated GIF. The video is re-encoded; lower Quality (CRF) numbers mean better quality and bigger files. For a lossless swap use Re-wrap instead.",
+    "remux": "Move the video and sound into a different container (mp4, mkv, mov or ts transport stream) without re-encoding. It takes seconds and loses no quality, as long as the codecs fit the new container. If they do not (for example VP9, AV1 or Opus from a webm), choose the ts re-encode entry to convert to H.264 and AAC for maximum compatibility.",
     "faststart": "Reorder an MP4 so it starts playing straight away on a website or phone before it has finished downloading. Nothing is re-encoded, so it is instant.",
     "social": "One click to make a video that TikTok, Instagram Reels, YouTube Shorts, YouTube, X or an Instagram feed post will accept: the right size, H.264 video, AAC sound and a fast-start MP4. If the shape does not match you choose blurred background, black bars or crop to fill.",
     "compress": "Shrink a video to a target file size with a two-pass encode. Pick a ready-made limit (Discord 25 MB, WhatsApp 16 MB, email 10 MB, Telegram 50 MB) or type your own size in MB.",

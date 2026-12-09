@@ -152,9 +152,9 @@ Change a video to another format: mp4, mov, mkv, webm, avi or an animated GIF. T
 
 ![Re-wrap container (no quality loss)](images/tools/remux.png)
 
-Move the video and sound into a different container (mp4, mkv or mov) without re-encoding. It takes seconds and loses no quality, as long as the codecs fit the new container.
+Move the video and sound into a different container (mp4, mkv, mov or ts transport stream) without re-encoding. It takes seconds and loses no quality, as long as the codecs fit the new container.
 
-**Options:** New container - choices: mp4, mkv, mov
+**Options:** New container - choices: mp4, mkv, mov, ts (copy, no quality loss), ts (re-encode to H.264 + AAC, max compatibility)
 
 ### Prepare for web playback (fast-start MP4)
 
